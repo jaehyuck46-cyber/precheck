@@ -1,0 +1,3 @@
+streamlit==1.68.0
+# Windows에는 시간대 데이터가 없어서 ZoneInfo("Asia/Seoul")에 필요하다. (Streamlit Cloud는 리눅스라 없어도 되지만 무해)
+tzdata

@@ -1,0 +1,11 @@
+# 비밀 값 — 절대 커밋하지 않는다
+.streamlit/secrets.toml
+.env
+
+# 가상환경·캐시
+.venv/
+__pycache__/
+*.pyc
+
+# keepalive 로컬 실행 결과
+keepalive-screenshot.png
