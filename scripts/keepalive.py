@@ -22,13 +22,18 @@ from zoneinfo import ZoneInfo
 
 from playwright.sync_api import sync_playwright
 
-APP_URL = os.environ["APP_URL"]
+APP_URL = os.environ.get("APP_URL", "").strip()
+if not APP_URL:
+    # Secret 등록을 잊었을 때 KeyError 대신 무엇을 해야 하는지 알려 주고 끝낸다.
+    sys.exit("APP_URL이 없습니다. GitHub 저장소 Settings → Secrets and variables → Actions의 "
+             "Secrets에 배포된 앱 주소를 APP_URL로 등록해 주세요.")
 WAKE = os.environ.get("WAKE", "true").strip().lower() == "true"
 
 # app.py의 APP_TITLE과 같아야 한다.
 APP_TITLE = "프리체크(가칭)"
 
-# 잠들기 화면의 깨우기 버튼 문구. Streamlit 문서(2026-12 확인) 기준이며, 플랫폼이 바꾸면 달라질 수 있다. [확인 필요]
+# 잠들기 화면의 깨우기 버튼 문구로 가정한 값. 실제 잠든 화면에서는 아직 확인하지 않았다. [확인 필요]
+# 결과가 "실패"로 나오면 keepalive-screenshot 아티팩트에서 실제 문구를 보고 고친다.
 WAKE_BUTTON_TEXT = "Yes, get this app back up!"
 
 FIRST_LOOK_SECONDS = 60    # 페이지를 연 뒤 제목이나 버튼이 나타나길 기다리는 시간
@@ -39,7 +44,8 @@ KST = ZoneInfo("Asia/Seoul")
 
 def text_visible(page, text: str) -> bool:
     """페이지와 그 안의 모든 iframe에서 text가 보이면 True.
-    streamlit.app 주소가 앱을 iframe 안에 띄우는지는 [확인 필요]라서, 모든 프레임을 다 찾아본다."""
+    2026-12-09 확인: *.streamlit.app 바깥 페이지에는 플랫폼 화면만 있고, 앱 본문은 .../~/+/ iframe 안에 뜬다.
+    잠든 화면의 구조는 아직 [확인 필요]이고 구조가 바뀔 수도 있어서, 모든 프레임을 다 찾아본다."""
     for frame in page.frames:
         try:
             if frame.get_by_text(text, exact=False).first.is_visible():

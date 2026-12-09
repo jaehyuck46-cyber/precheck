@@ -31,6 +31,7 @@ streamlit run app.py
 
 1. GitHub에 저장소를 만들고 push한다.
 2. Streamlit Community Cloud에서 이 저장소의 `app.py`로 앱을 만든다.
+   - **Main file path는 반드시 `app.py`.** `scripts/keepalive.py`로 잡히면 `ModuleNotFoundError: playwright`가 난다. (2026-12-09 실제로 겪음. 앱을 지우고 다시 만들어 해결했고, 이때 Secrets도 다시 넣어야 했다)
 3. 앱 설정의 Secrets에 `GEMINI_API_KEY = "..."`를 등록한다.
 4. 배포된 앱 주소에서 제목과 "키 확인됨"이 보이는지 확인한다.
 5. GitHub 저장소 Settings → Secrets and variables → Actions:
@@ -40,13 +41,13 @@ streamlit run app.py
 
 ## 잠드는 시간 측정 계획
 
-아래 항목은 아직 **확인 필요**다. 문서나 추측으로 채우지 말고 실제 결과로 채운다.
+문서나 추측으로 채우지 말고 실제 결과로 채운다.
 
 | 항목 | 상태 |
 |---|---|
 | 트래픽 없이 몇 시간 뒤 잠드는가 (문서상 12시간) | 확인 필요 |
 | 잠든 화면의 깨우기 버튼 문구 (`Yes, get this app back up!`로 가정) | 확인 필요 |
-| `*.streamlit.app` 주소에서 앱이 iframe 안에 뜨는가 | 확인 필요 |
+| `*.streamlit.app` 주소에서 앱이 iframe 안에 뜨는가 | **확인됨 (2026-12-09)**: 바깥 페이지는 플랫폼 화면("Manage app" 등)뿐이고, 앱 본문은 `.../~/+/` iframe 안에 뜬다. 잠든 화면의 구조는 확인 필요 |
 | 깨우기 버튼을 누른 뒤 다시 뜨기까지 걸리는 시간 | 확인 필요 |
 | GitHub 예약 실행이 실제로 얼마나 늦게 시작되는가 | 확인 필요 |
 
@@ -64,4 +65,4 @@ streamlit run app.py
 
 | 날짜 | 마지막 접속 | 확인 시각 | 결과 | 메모 |
 |---|---|---|---|---|
-| | | | | |
+| 2026-12-09 | 20:27 KST (브라우저) | 20:28 KST | 깨어 있었음 (8초, wake 켬) | 첫 배포 확인, 키 확인됨. 이 실행이 측정 시작점 |
