@@ -26,6 +26,7 @@ Gemini 키가 없거나 호출이 실패하면 **데모 모드**(미리 저장�
 | `data/answer_key.csv` | 가상 대회 정답표 20칸 (대회 × A~D, 불일치 여부, 심각도, 근거, 이유) |
 | `data/ground_truth_25.json` | 25개 대회 정답 목록 (2026-12-09 고정, 불일치 20건, 제외 1칸). 본문·설정 원자료는 없음 |
 | `precheck_core/ground_truth.py` | 25개 대회 정답 목록 채점 |
+| `data/demo_cache/`, `precheck_core/demo_cache.py` | 데모 모드용 실제 대회 저장 결과 틀과 읽는 코드. 본문 전체 없이 추출 결과·근거 문장 몇 줄·출처·조회일만 저장. 3차까지 25개 대회를 채움 |
 | `docs/virtual_contests.md` | 정답표를 읽기 좋게 정리한 문서와 판정자용 빈 판정지 |
 | `tests/test_check.py` | 대조 규칙이 정답표를 재현하는지 확인 (`python -m pytest -q`) |
 | `requirements.txt` | Streamlit Cloud가 설치할 패키지 (앱용만. Playwright는 넣지 않는다) |

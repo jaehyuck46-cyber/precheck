@@ -1,0 +1,18 @@
+{
+  "_설명": "데모 모드용 실제 대회 1개의 저장 결과 틀. 파일 이름은 <대회 id>.json. 본문 전체는 넣지 않는다. 밑줄(_)로 시작하는 파일은 읽지 않는다.",
+  "contest_id": "대회 id (25개 대회 정답 목록의 id와 같게)",
+  "title": "대회 이름",
+  "source_url": "https://dacon.io/competitions/official/<번호>/overview/description",
+  "retrieved_on": "YYYY-MM-DD",
+  "settings": {"stages": [{"id": "S1", "name": "단계 이름", "weights": {"심사위원": 100}}]},
+  "extraction": {
+    "stages": [
+      {"name": "단계 이름", "settings_stage_id": "S1", "scored": true,
+       "methods": [{"method": "심사위원", "weight": 100, "role": "weight", "evidence": "근거 문장 (evidence_lines에 있는 문장)"}]}
+    ],
+    "combined": {"exists": false, "evidence": "", "ratios": []}
+  },
+  "evidence_lines": ["본문에서 옮긴 근거 문장. 한 대회에 몇 줄만."],
+  "model": "추출에 쓴 모델 이름",
+  "extracted_on": "YYYY-MM-DD"
+}
