@@ -1,0 +1,46 @@
+{
+  "id": "V3",
+  "title": "가상 위성 이미지 분류 챌린지",
+  "note": "가상 대회다. 실제 데이커 대회가 아니며 정답을 미리 정해 두고 만들었다. demo_extraction은 AI가 낸 결과가 아니라 사람이 정답대로 적은 예시 결과다.",
+  "body": "## 대회 소개\n가상 위성 이미지 분류 챌린지는 위성 사진에서 토지 이용 유형을 분류하는 AI 모델을 만드는 대회입니다.\n딥러닝을 포함한 어떤 AI 모델이든 사용할 수 있습니다.\n## 평가\n순위는 Private 리더보드 점수 100%로 정합니다.\n평가 지표는 Macro F1입니다.\nPublic 리더보드는 테스트 데이터의 30%로, Private 리더보드는 나머지 70%로 계산합니다.\n## 수상 조건\n상위 3팀은 대회 종료 후 5일 이내에 코드를 제출해야 수상할 수 있습니다.\n코드는 점수에 반영하지 않습니다.\n## 유의 사항\n생성형 AI로 만든 이미지를 학습 데이터에 추가할 수 없습니다.",
+  "settings": {
+    "stages": [
+      {
+        "id": "S1",
+        "name": "본 대회",
+        "weights": {
+          "리더보드": 100
+        }
+      }
+    ]
+  },
+  "demo_extraction": {
+    "stages": [
+      {
+        "name": "본 대회",
+        "settings_stage_id": "S1",
+        "scored": true,
+        "methods": [
+          {
+            "method": "리더보드",
+            "weight": 100,
+            "role": "weight",
+            "evidence": "순위는 Private 리더보드 점수 100%로 정합니다."
+          }
+        ]
+      },
+      {
+        "name": "수상자 코드 제출",
+        "settings_stage_id": null,
+        "scored": false,
+        "methods": [],
+        "evidence": "코드는 점수에 반영하지 않습니다."
+      }
+    ],
+    "combined": {
+      "exists": false,
+      "evidence": "",
+      "ratios": []
+    }
+  }
+}
