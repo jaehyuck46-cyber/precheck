@@ -23,14 +23,27 @@ def test_five_contests_and_twenty_cells():
 def test_demo_extraction_reproduces_answer_key():
     results = {cid: check(c["demo_extraction"], c["settings"]) for cid, c in CONTESTS.items()}
     r = compare(results, KEY)
-    assert (r["tp"], r["fp"], r["fn"]) == (9, 0, 0)
-    assert r["severity_match"] == r["severity_total"] == 9
+    assert (r["tp"], r["fp"], r["fn"]) == (11, 0, 0)
+    assert r["severity_match"] == r["severity_total"] == 11
+    assert (r["trap_fp"], r["traps"]) == (0, 6)
+
+
+def test_answer_key_counts():
+    mism = [k for k, a in KEY.items() if a["mismatch"]]
+    assert len(mism) == 11
+    assert sum(KEY[k]["severity"] == "낮음" for k in mism) == 3
+    assert all(not a["mismatch"] for a in KEY.values() if a["trap"])
 
 
 def test_unscored_selection_is_not_warned():
     # V4 1차 서류 선발은 화면에 심사위원 100%로 보이지만 점수를 매기지 않으므로 경고하지 않는다.
     got = cells(check(CONTESTS["V4"]["demo_extraction"], CONTESTS["V4"]["settings"]))
     assert set(got) == {"B", "D"}
+
+
+def test_tiebreak_peer_vote_is_low():
+    got = cells(check(CONTESTS["V5"]["demo_extraction"], CONTESTS["V5"]["settings"]))
+    assert got == {"A": "낮음", "B": "낮음", "C": "높음"}
 
 
 def test_clean_contest_has_no_cards():

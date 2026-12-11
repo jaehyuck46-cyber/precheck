@@ -76,6 +76,7 @@ with st.sidebar:
 def run_check(title: str, body: str, settings: dict, demo_extraction, mode: str) -> dict:
     """점검 한 번. 결과를 session_state에 넣을 dict로 돌려준다."""
     warn = None
+    started = time.time()  # 점검 1회 시간 측정 시작 (점검 시작을 누른 순간)
     with st.status("점검 중", expanded=True) as status:
         st.write("1/3 대회 본문과 설정을 읽었습니다.")
         if mode == AI:
@@ -99,12 +100,30 @@ def run_check(title: str, body: str, settings: dict, demo_extraction, mode: str)
             extraction, source = demo_extraction, "예시 결과"
         st.write("3/3 설정·참가자 화면과 대조했습니다.")
         status.update(label="점검 완료", state="complete", expanded=False)
-    return {
+    cards = check(extraction, settings)
+    result = {
+        "started": started, "auto_seconds": round(time.time() - started, 1), "total_seconds": None,
+        "mode": mode,
         "title": title, "body": body, "settings": json.loads(json.dumps(settings)),
         "extraction": extraction, "source": source, "warn": warn,
-        "cards": check(extraction, settings), "missing": missing_evidence(extraction, body),
+        "cards": cards, "missing": missing_evidence(extraction, body),
         "decisions": {}, "opened": {}, "selected": None, "published": False,
     }
+    if not cards:  # 경고가 없으면 사람이 판정할 것이 없어 자동 점검이 끝나면 점검 1회도 끝난다
+        finish_check(result)
+    return result
+
+
+def finish_check(run: dict) -> None:
+    """모든 카드를 처리한 순간 점검 1회 시간(점검 시작~마지막 판정)을 기록한다. 처음 한 번만 센다."""
+    if run["total_seconds"] is not None:
+        return
+    run["total_seconds"] = round(time.time() - run["started"], 1)
+    st.session_state.setdefault("check_log", []).append({
+        "대회": run["title"], "실행 방식": run["mode"], "카드 수": len(run["cards"]),
+        "자동 점검(초)": run["auto_seconds"], "처음부터 끝까지(초)": run["total_seconds"],
+        "끝난 시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),
+    })
 
 
 def ai_badge(source: str) -> str:
@@ -164,6 +183,10 @@ with tab_check:
             if st.button("공개", disabled=bool(high_left) or run["published"], width="stretch"):
                 run["published"] = True
                 st.rerun()
+
+        total = run["total_seconds"]
+        st.caption(f"점검 시간: 자동 점검 {run['auto_seconds']}초 · 처음부터 끝까지 "
+                   + (f"{total}초 (목표 1분 이내)" if total is not None else "카드를 모두 처리하면 기록됩니다"))
 
         if not cards:
             stages = [s for s in run["extraction"].get("stages", [])]
@@ -244,6 +267,8 @@ with tab_check:
                         }
                         # 다음 미처리 카드로 넘어간다
                         rest = [c.id for c in cards if c.id not in decisions]
+                        if not rest:
+                            finish_check(run)
                         run["selected"] = rest[0] if rest else card.id
                         st.rerun()
 
@@ -279,6 +304,19 @@ with tab_check:
                     st.download_button("기록 내려받기 (CSV)", buf.getvalue().encode("utf-8-sig"),
                                        file_name="precheck_decisions.csv", mime="text/csv")
 
+    log = st.session_state.get("check_log")
+    if log:
+        with st.expander(f"점검 1회 시간 기록 ({len(log)}회, 점검 1회 1분 이내 목표 확인용)"):
+            totals = [r["처음부터 끝까지(초)"] for r in log]
+            st.markdown(f"처음부터 끝까지 중앙값 {statistics.median(totals):.1f}초 · 1분 이내 {sum(t <= 60 for t in totals)}/{len(totals)}회")
+            st.dataframe(log, width="stretch", hide_index=True)
+            buf = io.StringIO()
+            writer = csv.DictWriter(buf, fieldnames=list(log[0]))
+            writer.writeheader()
+            writer.writerows(log)
+            st.download_button("점검 시간 기록 내려받기 (CSV)", buf.getvalue().encode("utf-8-sig"),
+                               file_name="precheck_check_times.csv", mime="text/csv")
+
 # ---------------------------------------------------------------- 탭 2: 정답표 비교
 with tab_eval:
     st.markdown("가상 대회 5개를 모두 점검해 정답표와 대회 × 유형 20칸 단위로 비교합니다.")
@@ -308,11 +346,15 @@ with tab_eval:
         r = compare(ev["results"], ANSWER_KEY)
         if ev["failed"]:
             st.warning("자동 추출에 실패한 대회는 비교에서 빠졌습니다: " + " / ".join(ev["failed"]))
-        m1, m2, m3 = st.columns(3)
+        m1, m2, m3, m4 = st.columns(4)
         fmt = lambda v: "-" if v is None else f"{v:.0%}"
         m1.metric("재현율 (정답 불일치 중 잡은 비율)", fmt(r["recall"]), f"{r['tp']}/{r['tp'] + r['fn']}건", delta_color="off")
         m2.metric("정밀도 (띄운 경고 중 정답 비율)", fmt(r["precision"]), f"{r['tp']}/{r['tp'] + r['fp']}건", delta_color="off")
         m3.metric("심각도 일치", f"{r['severity_match']}/{r['severity_total']}")
+        m4.metric("함정 칸 오탐", f"{r['trap_fp']}/{r['traps']}")
+        st.caption("목표: 재현율 95% 이상은 불일치 11칸을 모두 잡아야 한다(10칸이면 91%). "
+                   "정밀도 90% 이상은 오탐 1칸까지 허용한다(11/12=92%, 11/13=85%). "
+                   "20칸은 작은 표본이라 수치는 방향을 보여 주는 값이다.")
         st.caption(f"실행 방식: {ev['mode']}")
         st.dataframe(r["rows"], width="stretch", hide_index=True)
         st.download_button("추출 결과 내려받기 (JSON)",

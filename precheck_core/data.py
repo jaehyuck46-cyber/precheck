@@ -17,7 +17,7 @@ def load_contests() -> dict:
 
 
 def load_answer_key() -> dict:
-    """{(대회 id, 유형): {"mismatch": bool, "severity": str, "evidence": str, "reason": str}}"""
+    """{(대회 id, 유형): {"mismatch": bool, "severity": str, "trap": bool, "evidence": str, "reason": str}}"""
     out = {}
     with open(DATA / "answer_key.csv", encoding="utf-8-sig", newline="") as f:
         for r in csv.DictReader(f):
@@ -26,5 +26,6 @@ def load_answer_key() -> dict:
                 "severity": r["severity"],
                 "evidence": r["evidence"],
                 "reason": r["reason"],
+                "trap": r.get("trap") == "Y",  # 경고하면 오탐이 되도록 일부러 넣은 칸
             }
     return out
