@@ -37,7 +37,7 @@ Gemini 키가 없거나 호출이 실패하면 **데모 모드**(미리 저장�
 
 - 참가자 화면은 설정의 가중치 칸만 그린다(25개 대회 조사에서 관찰한 규칙). 설정에 AI·상호평가 가중치 칸과 단계 간 합산 비율 칸은 없다고 본다.
 - 실제 데이커 설정값의 모양은 모른다. `settings`는 `{"stages": [{"id", "name", "weights": {"심사위원": 100}}]}`로 단순화했다.
-- `GEMINI_MODEL`을 Secrets에 넣지 않으면 `gemini-2.5-flash`를 쓴다. 지금도 쓸 수 있는 이름인지 확인 필요.
+- `GEMINI_MODEL`을 Secrets에 넣지 않으면 `gemini-3.5-flash-lite`를 쓴다. `gemini-2.5-flash`는 새 사용자에게 막혀 404가 난다(2026-12-11 배포 앱에서 확인). 더 정확한 추출이 필요하면 Secrets에 `GEMINI_MODEL = "gemini-3.8-flash"`를 넣는다.
 
 ## 로컬 실행
 

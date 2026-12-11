@@ -24,7 +24,7 @@ from precheck_core.data import load_answer_key, load_contests
 from precheck_core.evaluate import compare
 from precheck_core.ground_truth import (from_answer_key, load_ground_truth, parse_ground_truth, parse_results,
                                         score as score_gt, template as gt_template)
-from precheck_core.extract import ExtractionError, context, extract_with_gemini, missing_evidence
+from precheck_core.extract import DEFAULT_MODEL, ExtractionError, context, extract_with_gemini, missing_evidence
 from precheck_core.notice import draft
 from precheck_core.widget import preview_rows
 
@@ -32,8 +32,8 @@ from precheck_core.widget import preview_rows
 # 바꾸면 scripts/keepalive.py의 APP_TITLE도 같이 바꿔야 한다.
 APP_TITLE = "프리체크(가칭)"
 
-# Secrets에 GEMINI_MODEL이 없을 때 쓰는 모델 이름. 지금도 쓸 수 있는 이름인지는 [확인 필요].
-DEFAULT_MODEL = "gemini-2.5-flash"
+# Secrets에 GEMINI_MODEL이 없을 때 쓰는 모델 이름(precheck_core/extract.py에서 정한다).
+# 2.5 모델은 새 사용자에게 막혀 404가 났다(2026-12-11). 바꿀 때는 코드 대신 Secrets의 GEMINI_MODEL을 고친다.
 
 KST = ZoneInfo("Asia/Seoul")
 DEMO = "데모 모드 (미리 저장한 예시 결과)"
@@ -57,7 +57,7 @@ def secret(name: str) -> str:
 
 
 API_KEY = secret("GEMINI_API_KEY")
-MODEL = secret("GEMINI_MODEL") or DEFAULT_MODEL
+MODEL = secret("GEMINI_MODEL").strip() or DEFAULT_MODEL
 
 # ---------------------------------------------------------------- 사이드바
 with st.sidebar:

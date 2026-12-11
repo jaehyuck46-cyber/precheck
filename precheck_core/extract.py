@@ -11,6 +11,11 @@ AI가 뽑은 근거 문장이 본문에 그대로 있는지 확인해서, 없으
 import json
 import re
 
+# Secrets에 GEMINI_MODEL이 없을 때 쓰는 모델.
+# Google 모델 문서(2026-11 기준)가 새 프로젝트에 권하는 안정판 둘 중 가벼운 쪽이다.
+# gemini-2.5-flash는 "예전에 써 본 사용자만" 쓸 수 있어 새 키에서는 404가 난다.
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
 PROMPT = """너는 대회 공개 전 검수를 돕는 도우미다. 아래 대회 본문을 읽고 평가 구조를 JSON으로만 답하라.
 
 규칙
@@ -59,13 +64,27 @@ def extract_with_gemini(body: str, settings: dict, api_key: str, model: str) -> 
         resp = client.models.generate_content(
             model=model,
             contents=build_prompt(body, settings),
-            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0),
+            config=types.GenerateContentConfig(**generation_options(model)),
         )
         result = json.loads(resp.text)
     except Exception as e:  # 네트워크, 한도 초과, 잘못된 모델 이름, JSON 깨짐을 모두 여기서 받는다
         raise ExtractionError(f"{type(e).__name__}: {str(e)[:200]}") from e
     validate(result)
     return result
+
+
+def generation_options(model: str) -> dict:
+    """모델에 맞는 생성 옵션.
+
+    Gemini 3 이후 모델은 Google 안내대로 temperature를 기본값(1.0)으로 둔다.
+    1.0보다 낮추면 같은 말을 되풀이하거나 성능이 떨어질 수 있다고 한다.
+    2.x 이하 모델은 결과가 덜 흔들리게 0으로 둔다.
+    """
+    opts = {"response_mime_type": "application/json"}
+    m = re.match(r"(?:models/)?gemini-(\d+)", model or "")
+    if m and int(m.group(1)) < 3:
+        opts["temperature"] = 0
+    return opts
 
 
 def validate(result: dict) -> None:
