@@ -1,4 +1,4 @@
-# app.py — 프리체크(가칭) 프로토타입: 대회 공개 전에 본문·설정·참가자 화면이 서로 맞는지 점검한다.
+# app.py — 룰싱크 프로토타입: 대회 공개 전에 본문·설정·참가자 화면이 서로 맞는지 점검한다.
 #
 # 흐름 (기획서의 핵심 기능 3개)
 #   ① AI가 본문에서 평가 구조를 뽑는다 (precheck_core/extract.py)
@@ -30,7 +30,7 @@ from precheck_core.widget import preview_rows
 
 # keepalive 스크립트가 이 문구가 화면에 보이는지로 "앱이 깨어 있다"를 판단한다.
 # 바꾸면 scripts/keepalive.py의 APP_TITLE도 같이 바꿔야 한다.
-APP_TITLE = "프리체크(가칭)"
+APP_TITLE = "룰싱크"
 
 # Secrets에 GEMINI_MODEL이 없을 때 쓰는 모델 이름(precheck_core/extract.py에서 정한다).
 # 2.5 모델은 새 사용자에게 막혀 404가 났다(2026-12-11). 바꿀 때는 코드 대신 Secrets의 GEMINI_MODEL을 고친다.

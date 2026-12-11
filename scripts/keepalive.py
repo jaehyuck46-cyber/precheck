@@ -30,7 +30,7 @@ if not APP_URL:
 WAKE = os.environ.get("WAKE", "true").strip().lower() == "true"
 
 # app.py의 APP_TITLE과 같아야 한다.
-APP_TITLE = "프리체크(가칭)"
+APP_TITLE = "룰싱크"
 
 # 잠들기 화면의 깨우기 버튼 문구로 가정한 값. 실제 잠든 화면에서는 아직 확인하지 않았다. [확인 필요]
 # 결과가 "실패"로 나오면 keepalive-screenshot 아티팩트에서 실제 문구를 보고 고친다.
