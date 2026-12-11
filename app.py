@@ -352,9 +352,9 @@ with tab_eval:
         m2.metric("정밀도 (띄운 경고 중 정답 비율)", fmt(r["precision"]), f"{r['tp']}/{r['tp'] + r['fp']}건", delta_color="off")
         m3.metric("심각도 일치", f"{r['severity_match']}/{r['severity_total']}")
         m4.metric("함정 칸 오탐", f"{r['trap_fp']}/{r['traps']}")
-        st.caption("목표: 재현율 95% 이상은 불일치 11칸을 모두 잡아야 한다(10칸이면 91%). "
-                   "정밀도 90% 이상은 오탐 1칸까지 허용한다(11/12=92%, 11/13=85%). "
-                   "20칸은 작은 표본이라 수치는 방향을 보여 주는 값이다.")
+        st.caption("이 표는 코드를 고칠 때마다 결과가 정답표와 어긋나지 않는지 보는 보조 확인이다. "
+                   "기획서의 재현율 95%·정밀도 90% 목표는 25개 대회 정답 목록(불일치 20건)으로 잰다. "
+                   "가상 대회 20칸은 작은 표본이라 방향만 보여 준다.")
         st.caption(f"실행 방식: {ev['mode']}")
         st.dataframe(r["rows"], width="stretch", hide_index=True)
         st.download_button("추출 결과 내려받기 (JSON)",
