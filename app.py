@@ -1,37 +1,341 @@
-# app.py — 프리체크(가칭) 배포 확인용 빈 앱
+# app.py — 프리체크(가칭) 프로토타입: 대회 공개 전에 본문·설정·참가자 화면이 서로 맞는지 점검한다.
 #
-# 이 앱의 목적은 기능이 아니라 세 가지 확인이다.
-#   1) Streamlit Community Cloud에 배포가 되는가
-#   2) Secrets(GEMINI_API_KEY)가 앱에서 읽히는가 (값은 절대 화면에 내보내지 않는다)
-#   3) 무료 앱이 언제 잠드는가 (keepalive 워크플로가 이 앱의 제목을 보고 깨어 있는지 판단한다)
+# 흐름 (기획서의 핵심 기능 3개)
+#   ① AI가 본문에서 평가 구조를 뽑는다 (precheck_core/extract.py)
+#   ② 규칙이 설정·참가자 화면과 대조해 경고 카드를 만든다 (precheck_core/check.py)
+#   ③ 운영진이 카드마다 수정·무시·공지 중 하나를 고르고, 높음 카드가 다 처리돼야 공개할 수 있다 (이 파일)
+#
+# 외부 API(Gemini)가 실패하거나 키가 없으면 데모 모드(미리 저장한 예시 결과)로 시연한다.
+# "공개"와 "공지 등록"은 시연용이다. 실제 대회 페이지에는 아무것도 보내지 않는다.
 
+import csv
+import html
+import io
+import json
+import statistics
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+from precheck_core.check import TYPE_NAMES, check
+from precheck_core.data import load_answer_key, load_contests
+from precheck_core.evaluate import compare
+from precheck_core.extract import ExtractionError, context, extract_with_gemini, missing_evidence
+from precheck_core.notice import draft
+from precheck_core.widget import preview_rows
+
 # keepalive 스크립트가 이 문구가 화면에 보이는지로 "앱이 깨어 있다"를 판단한다.
 # 바꾸면 scripts/keepalive.py의 APP_TITLE도 같이 바꿔야 한다.
 APP_TITLE = "프리체크(가칭)"
 
-st.set_page_config(page_title=APP_TITLE)
+# Secrets에 GEMINI_MODEL이 없을 때 쓰는 모델 이름. 지금도 쓸 수 있는 이름인지는 [확인 필요].
+DEFAULT_MODEL = "gemini-2.5-flash"
+
+KST = ZoneInfo("Asia/Seoul")
+DEMO = "데모 모드 (미리 저장한 예시 결과)"
+AI = "AI 추출 (Gemini)"
+CUSTOM = "직접 입력"
+
+st.set_page_config(page_title=APP_TITLE, layout="wide")
 st.title(APP_TITLE)
+st.caption("대회를 공개하기 전에 본문·설정·참가자 화면이 서로 맞는지 점검합니다.")
 
-# 현재 시각(한국 시간). 페이지를 새로 열 때마다 갱신되므로 "앱이 실제로 실행됐다"는 표시도 된다.
-now = datetime.now(ZoneInfo("Asia/Seoul"))
-st.write(f"현재 시각: {now:%Y-%m-%d %H:%M:%S} (KST)")
+CONTESTS = load_contests()
+ANSWER_KEY = load_answer_key()
 
 
-def has_gemini_key() -> bool:
-    """GEMINI_API_KEY가 Secrets에 있으면 True. 키 값 자체는 어디에도 출력하지 않는다."""
+def secret(name: str) -> str:
+    """Secrets 값. 로컬에 secrets.toml이 없으면 st.secrets 접근 자체가 오류를 내서 빈 문자열로 돌린다."""
     try:
-        return bool(st.secrets.get("GEMINI_API_KEY"))
+        return str(st.secrets.get(name, "") or "")
     except Exception:
-        # 로컬에서 .streamlit/secrets.toml이 아예 없으면 st.secrets 접근 자체가 오류를 낸다.
-        return False
+        return ""
 
 
-if has_gemini_key():
-    st.success("키 확인됨")
-else:
-    st.warning("키 없음: Streamlit Community Cloud 앱 설정의 Secrets에 GEMINI_API_KEY를 등록해 주세요.")
+API_KEY = secret("GEMINI_API_KEY")
+MODEL = secret("GEMINI_MODEL") or DEFAULT_MODEL
+
+# ---------------------------------------------------------------- 사이드바
+with st.sidebar:
+    st.subheader("점검 설정")
+    modes = [DEMO, AI] if API_KEY else [DEMO]
+    mode = st.radio("실행 방식", modes, help="데모 모드는 API를 부르지 않고 미리 저장한 결과를 씁니다.")
+    if not API_KEY:
+        st.caption("Gemini 키가 없어 데모 모드만 쓸 수 있습니다.")
+    else:
+        st.caption(f"키 확인됨 · 모델 {MODEL}")
+    options = list(CONTESTS) + [CUSTOM]
+    choice = st.selectbox("점검할 대회", options, key="contest",
+                          format_func=lambda k: CONTESTS[k]["title"] if k in CONTESTS else k)
+    st.caption("V1~V5는 정답을 미리 정해 둔 가상 대회입니다.")
+    st.caption(f"현재 시각: {datetime.now(KST):%Y-%m-%d %H:%M} (KST)")
+
+
+def run_check(title: str, body: str, settings: dict, demo_extraction, mode: str) -> dict:
+    """점검 한 번. 결과를 session_state에 넣을 dict로 돌려준다."""
+    warn = None
+    with st.status("점검 중", expanded=True) as status:
+        st.write("1/3 대회 본문과 설정을 읽었습니다.")
+        if mode == AI:
+            st.write("2/3 AI가 본문에서 평가 구조를 뽑는 중입니다.")
+            try:
+                extraction = extract_with_gemini(body, settings, API_KEY, MODEL)
+                source = "AI 추출"
+            except ExtractionError as e:
+                if demo_extraction is None:
+                    status.update(label="자동 추출 실패", state="error")
+                    st.error(f"자동 추출에 실패했습니다. 직접 입력한 대회는 저장된 예시 결과가 없어 데모 모드로 바꿀 수 없습니다. ({e})")
+                    return None
+                extraction, source = demo_extraction, "예시 결과"
+                warn = f"자동 추출에 실패해 데모 모드(미리 저장한 예시 결과)로 바꿨습니다. ({e})"
+        else:
+            st.write("2/3 미리 저장한 예시 결과를 불러왔습니다.")
+            if demo_extraction is None:
+                status.update(label="예시 결과 없음", state="error")
+                st.error("직접 입력한 대회는 예시 결과가 없어 AI 추출 모드로만 점검할 수 있습니다.")
+                return None
+            extraction, source = demo_extraction, "예시 결과"
+        st.write("3/3 설정·참가자 화면과 대조했습니다.")
+        status.update(label="점검 완료", state="complete", expanded=False)
+    return {
+        "title": title, "body": body, "settings": json.loads(json.dumps(settings)),
+        "extraction": extraction, "source": source, "warn": warn,
+        "cards": check(extraction, settings), "missing": missing_evidence(extraction, body),
+        "decisions": {}, "opened": {}, "selected": None, "published": False,
+    }
+
+
+def ai_badge(source: str) -> str:
+    return "AI 추출" if source == "AI 추출" else "예시 결과"
+
+
+# ---------------------------------------------------------------- 탭 1: 공개 전 점검
+tab_check, tab_eval, tab_data = st.tabs(["공개 전 점검", "정답표 비교", "가상 대회 보기"])
+
+with tab_check:
+    if choice == CUSTOM:
+        sample = CONTESTS["V1"]
+        body_in = st.text_area("대회 본문", height=220, placeholder="대회 안내 본문을 붙여 넣으세요.")
+        settings_in = st.text_area("설정값 (JSON)", height=160,
+                                   value=json.dumps(sample["settings"], ensure_ascii=False, indent=2))
+    if st.button("점검 시작", type="primary"):
+        if choice == CUSTOM:
+            try:
+                settings_obj = json.loads(settings_in)
+            except json.JSONDecodeError as e:
+                st.error(f"설정값 JSON을 읽지 못했습니다: {e}")
+                settings_obj = None
+            if settings_obj is not None and body_in.strip():
+                st.session_state.run = run_check("직접 입력한 대회", body_in, settings_obj, None, mode)
+            elif settings_obj is not None:
+                st.error("대회 본문을 넣어 주세요.")
+        else:
+            c = CONTESTS[choice]
+            st.session_state.run = run_check(c["title"], c["body"], c["settings"], c["demo_extraction"], mode)
+
+    run = st.session_state.get("run")
+    if not run:
+        st.info("왼쪽에서 대회를 고르고 '점검 시작'을 누르세요.")
+    else:
+        cards = run["cards"]
+        decisions = run["decisions"]
+        high_left = [c for c in cards if c.severity == "높음" and c.id not in decisions]
+
+        st.subheader(run["title"])
+        if run["warn"]:
+            st.warning(run["warn"])
+        if run["missing"]:
+            st.warning("AI가 적은 근거 문장 중 본문에서 그대로 찾을 수 없는 문장이 있습니다. 직접 확인하세요: "
+                       + " / ".join(run["missing"]))
+
+        top_l, top_r = st.columns([4, 1])
+        with top_l:
+            if run["published"]:
+                st.success("공개했습니다. (시연용: 실제로는 아무 곳에도 공개되지 않습니다)")
+            elif high_left:
+                st.error(f"높음 카드 {len(high_left)}건이 남아 공개할 수 없습니다.")
+            elif cards:
+                st.success("높음 카드를 모두 처리했습니다. 공개할 수 있습니다.")
+            else:
+                st.success("불일치가 없어 공개할 수 있습니다.")
+        with top_r:
+            if st.button("공개", disabled=bool(high_left) or run["published"], width="stretch"):
+                run["published"] = True
+                st.rerun()
+
+        if not cards:
+            stages = [s for s in run["extraction"].get("stages", [])]
+            st.markdown("**점검한 항목** (점검을 안 한 것과 구분하려고 보여 줍니다)")
+            for s in stages:
+                kind = "평가 단계" if s.get("scored", True) else "점수를 매기지 않는 선발(평가 아님)"
+                methods = ", ".join(f"{m['method']} {m['weight']}%" if m.get("weight") else m["method"]
+                                    for m in s.get("methods", [])) or "-"
+                st.markdown(f"- {s['name']}: {kind} · {methods}")
+            comb = run["extraction"].get("combined") or {}
+            st.markdown(f"- 단계 간 합산 비율: {'있음' if comb.get('exists') else '없음'}")
+        else:
+            left, main = st.columns([1, 3])
+            with left:
+                n_high = sum(c.severity == "높음" for c in cards)
+                st.markdown(f"**점검 결과** 높음 {n_high} · 낮음 {len(cards) - n_high} · 처리 {len(decisions)}/{len(cards)}")
+                st.progress(len(decisions) / len(cards))
+                for c in cards:
+                    done = decisions.get(c.id)
+                    mark = f" · {done['action']}" if done else ""
+                    label = f"{c.type} {TYPE_NAMES[c.type]} ({c.severity}){mark}"
+                    if st.button(label, key=f"pick-{c.id}", width="stretch",
+                                 type="primary" if run["selected"] == c.id else "secondary"):
+                        run["selected"] = c.id
+                        st.rerun()
+            if run["selected"] is None:
+                run["selected"] = cards[0].id
+            card = next(c for c in cards if c.id == run["selected"])
+            # 판정 시간: 카드를 처음 연 순간부터 저장할 때까지 (판정 시간 목표 측정용)
+            run["opened"].setdefault(card.id, time.time())
+
+            with main:
+                st.markdown(f"#### {card.type} {TYPE_NAMES[card.type]} · {card.stage_name} · 심각도 {card.severity}")
+                st.caption(f"심각도 근거: {card.reason}")
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    st.markdown(f"**① 본문 근거** `{ai_badge(run['source'])}`")
+                    st.markdown(f"<mark>{html.escape(card.evidence)}</mark>", unsafe_allow_html=True)
+                    if st.toggle("앞뒤 문장 펼치기", key=f"ctx-{card.id}"):
+                        for sent, hit in context(run["body"], card.evidence):
+                            text = html.escape(sent)
+                            st.markdown(f"<mark>{text}</mark>" if hit else text, unsafe_allow_html=True)
+                with c2:
+                    st.markdown("**② 설정값**")
+                    for item, value, missing in card.settings_rows:
+                        shown = f":red[**{value}**]" if missing else value
+                        st.markdown(f"- {item}: {shown}")
+                with c3:
+                    st.markdown("**③ 참가자 화면 미리보기**")
+                    for name, text in preview_rows(run["settings"]):
+                        line = f"{name}: {text}"
+                        st.markdown(f"**{line}**" if name == card.stage_name else line)
+                    if card.type == "C":
+                        st.caption("최종 합산 비율은 화면에 표시되지 않습니다.")
+                    if card.type == "D" and card.id not in decisions:
+                        st.caption(f"'{card.stage_name}' 단계가 화면에 없습니다.")
+
+                st.divider()
+                done = decisions.get(card.id)
+                if done:
+                    st.success(f"처리됨: {done['action']} ({done['seconds']}초)" + (f" · {done['note']}" if done["note"] else ""))
+                    if st.button("다시 판정", key=f"redo-{card.id}"):
+                        decisions.pop(card.id)
+                        run["opened"][card.id] = time.time()
+                        run["published"] = False
+                        st.rerun()
+                else:
+                    default = 0 if card.fixable else 2
+                    action = st.radio("처리 방법", ["수정", "무시", "공지"], index=default, horizontal=True,
+                                      key=f"act-{card.id}")
+
+                    def save(action_name: str, note: str = "") -> None:
+                        decisions[card.id] = {
+                            "action": action_name, "note": note,
+                            "seconds": round(time.time() - run["opened"][card.id], 1),
+                            "at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),
+                            "card": card.id, "type": card.type, "severity": card.severity,
+                        }
+                        # 다음 미처리 카드로 넘어간다
+                        rest = [c.id for c in cards if c.id not in decisions]
+                        run["selected"] = rest[0] if rest else card.id
+                        st.rerun()
+
+                    if action == "수정":
+                        if card.fixable:
+                            st.info(card.fix_hint)
+                            st.json(card.fix_stage)
+                            if st.button("설정에 반영", key=f"fix-{card.id}", type="primary"):
+                                run["settings"]["stages"].append(card.fix_stage)
+                                save("수정", "설정에 단계 추가")
+                        else:
+                            st.info(card.fix_hint)
+                    elif action == "무시":
+                        reason = st.text_input("무시하는 사유 (필수)", key=f"why-{card.id}")
+                        if st.button("저장", key=f"ign-{card.id}", disabled=not reason.strip()):
+                            save("무시", reason.strip())
+                    else:
+                        st.markdown("공지 초안 `자동 초안`")
+                        text = st.text_area("고쳐서 쓰세요", value=draft(card), key=f"notice-{card.id}", height=140)
+                        if st.button("공지 등록 (시연용)", key=f"post-{card.id}", type="primary"):
+                            save("공지", text)
+
+            if decisions:
+                with st.expander("판정 기록 (판정 시간 측정용)"):
+                    secs = [d["seconds"] for d in decisions.values()]
+                    st.markdown(f"판정 {len(secs)}건 · 중앙값 {statistics.median(secs):.1f}초 (목표 30초 이내)")
+                    rows = [{"대회": run["title"], **d} for d in decisions.values()]
+                    st.dataframe(rows, width="stretch", hide_index=True)
+                    buf = io.StringIO()
+                    writer = csv.DictWriter(buf, fieldnames=list(rows[0]))
+                    writer.writeheader()
+                    writer.writerows(rows)
+                    st.download_button("기록 내려받기 (CSV)", buf.getvalue().encode("utf-8-sig"),
+                                       file_name="precheck_decisions.csv", mime="text/csv")
+
+# ---------------------------------------------------------------- 탭 2: 정답표 비교
+with tab_eval:
+    st.markdown("가상 대회 5개를 모두 점검해 정답표와 대회 × 유형 20칸 단위로 비교합니다.")
+    if mode == DEMO:
+        st.caption("데모 모드는 정답대로 적은 예시 결과를 쓰므로 100%가 나오는 게 정상입니다. "
+                   "이 결과는 대조 규칙이 맞는지만 보여 줍니다. AI 정확도는 AI 추출 모드로 재세요.")
+    if st.button("5개 대회 점검하고 비교", key="eval-run"):
+        results, extractions, failed = {}, {}, []
+        bar = st.progress(0.0)
+        for i, (cid, c) in enumerate(CONTESTS.items()):
+            if mode == AI:
+                try:
+                    ex = extract_with_gemini(c["body"], c["settings"], API_KEY, MODEL)
+                except ExtractionError as e:
+                    failed.append(f"{cid}: {e}")
+                    bar.progress((i + 1) / len(CONTESTS))
+                    continue
+            else:
+                ex = c["demo_extraction"]
+            extractions[cid] = ex
+            results[cid] = check(ex, c["settings"])
+            bar.progress((i + 1) / len(CONTESTS))
+        st.session_state.eval = {"mode": mode, "results": results, "extractions": extractions, "failed": failed}
+
+    ev = st.session_state.get("eval")
+    if ev:
+        r = compare(ev["results"], ANSWER_KEY)
+        if ev["failed"]:
+            st.warning("자동 추출에 실패한 대회는 비교에서 빠졌습니다: " + " / ".join(ev["failed"]))
+        m1, m2, m3 = st.columns(3)
+        fmt = lambda v: "-" if v is None else f"{v:.0%}"
+        m1.metric("재현율 (정답 불일치 중 잡은 비율)", fmt(r["recall"]), f"{r['tp']}/{r['tp'] + r['fn']}건", delta_color="off")
+        m2.metric("정밀도 (띄운 경고 중 정답 비율)", fmt(r["precision"]), f"{r['tp']}/{r['tp'] + r['fp']}건", delta_color="off")
+        m3.metric("심각도 일치", f"{r['severity_match']}/{r['severity_total']}")
+        st.caption(f"실행 방식: {ev['mode']}")
+        st.dataframe(r["rows"], width="stretch", hide_index=True)
+        st.download_button("추출 결과 내려받기 (JSON)",
+                           json.dumps(ev["extractions"], ensure_ascii=False, indent=2).encode("utf-8"),
+                           file_name="precheck_extractions.json", mime="application/json",
+                           help="AI 추출 결과를 저장해 두면 나중에 데모 모드의 예시 결과로 바꿔 넣을 수 있습니다.")
+
+# ---------------------------------------------------------------- 탭 3: 가상 대회 보기
+with tab_data:
+    pick = st.selectbox("대회", list(CONTESTS), format_func=lambda k: f"{k} {CONTESTS[k]['title']}", key="view")
+    c = CONTESTS[pick]
+    st.caption(c["note"])
+    a, b = st.columns([3, 2])
+    with a:
+        st.markdown("**대회 본문**")
+        st.text(c["body"])
+    with b:
+        st.markdown("**설정값**")
+        st.json(c["settings"])
+        st.markdown("**참가자 화면 미리보기**")
+        for name, text in preview_rows(c["settings"]):
+            st.markdown(f"- {name}: {text}")
+    if st.toggle("정답 보기 (판정자에게는 보여 주지 마세요)", key="show-answer"):
+        st.dataframe([{"유형": f"{t} {TYPE_NAMES[t]}", "불일치": "있음" if ANSWER_KEY[(pick, t)]["mismatch"] else "없음",
+                       "심각도": ANSWER_KEY[(pick, t)]["severity"], "근거·이유": ANSWER_KEY[(pick, t)]["reason"]}
+                      for t in "ABCD"], width="stretch", hide_index=True)
