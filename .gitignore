@@ -9,3 +9,6 @@ __pycache__/
 
 # keepalive 로컬 실행 결과
 keepalive-screenshot.png
+
+# 25개 대회 정답 목록: 외부 판정자 블라인드 판정(~2026-12-20)이 끝날 때까지 저장소에 올리지 않는다
+data/ground_truth_25.json

@@ -1,3 +1,5 @@
 streamlit==1.68.0
 # Windows에는 시간대 데이터가 없어서 ZoneInfo("Asia/Seoul")에 필요하다. (Streamlit Cloud는 리눅스라 없어도 되지만 무해)
 tzdata
+# Gemini API 호출용. 키가 없거나 호출이 실패하면 앱은 데모 모드로 돈다.
+google-genai==3.9.0
