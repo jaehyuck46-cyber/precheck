@@ -24,7 +24,7 @@ Gemini 키가 없거나 호출이 실패하면 **데모 모드**(미리 저장�
 | `precheck_core/` | 추출·대조·화면 미리보기·공지 초안·정답 비교 (Streamlit 없이 테스트 가능) |
 | `data/contests/V1~V5.json` | 가상 대회: 본문, 설정값, 데모용 예시 결과(`demo_extraction`, 사람이 정답대로 적은 것) |
 | `data/answer_key.csv` | 가상 대회 정답표 20칸 (대회 × A~D, 불일치 여부, 심각도, 근거, 이유) |
-| `data/ground_truth_25.json` | 25개 대회 정답 목록 (2026-12-09 고정, 불일치 20건, 제외 1칸). 본문·설정 원자료는 없음 |
+| `data/ground_truth_25.json` | 25개 대회 정답 목록. 외부 판정자 블라인드 판정(~12/20)이 끝날 때까지 저장소에 올리지 않는다(.gitignore). 로컬 파일이나 Secrets의 `GROUND_TRUTH_25_JSON`으로 넣고, 없으면 정답표 탭이 가상 대회 5개 정답표로 예시 동작 |
 | `precheck_core/ground_truth.py` | 25개 대회 정답 목록 채점 |
 | `data/demo_cache/`, `precheck_core/demo_cache.py` | 데모 모드용 실제 대회 저장 결과 틀과 읽는 코드. 본문 전체 없이 추출 결과·근거 문장 몇 줄·출처·조회일만 저장. 3차까지 25개 대회를 채움 |
 | `docs/virtual_contests.md` | 정답표를 읽기 좋게 정리한 문서와 판정자용 빈 판정지 |
@@ -48,7 +48,7 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-AI 추출까지 보려면 `.streamlit/secrets.toml`에 `GEMINI_API_KEY = "..."`(필요하면 `GEMINI_MODEL = "..."`)를 넣는다. 없으면 데모 모드만 켜진다. 이 파일은 `.gitignore`에 있어 커밋되지 않는다.
+AI 추출까지 보려면 `.streamlit/secrets.toml`에 `GEMINI_API_KEY = "..."`(필요하면 `GEMINI_MODEL = "..."`)를 넣는다. 25개 대회 정답 목록은 `GROUND_TRUTH_25_JSON = """{...}"""`로 넣을 수 있다. 없으면 데모 모드만 켜진다. 이 파일은 `.gitignore`에 있어 커밋되지 않는다.
 
 ## 설정 순서
 

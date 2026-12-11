@@ -22,7 +22,8 @@ import streamlit as st
 from precheck_core.check import TYPE_NAMES, check
 from precheck_core.data import load_answer_key, load_contests
 from precheck_core.evaluate import compare
-from precheck_core.ground_truth import load_ground_truth, parse_results, score as score_gt, template as gt_template
+from precheck_core.ground_truth import (from_answer_key, load_ground_truth, parse_ground_truth, parse_results,
+                                        score as score_gt, template as gt_template)
 from precheck_core.extract import ExtractionError, context, extract_with_gemini, missing_evidence
 from precheck_core.notice import draft
 from precheck_core.widget import preview_rows
@@ -330,18 +331,42 @@ def rows_to_csv(rows) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
-GT = load_ground_truth()
-GT_SCORED = "25개 대회 정답 목록 (기획서 기준)"
+def load_gt():
+    """25개 대회 정답 목록: Secrets → 로컬 파일 순. 없으면 None (저장소에는 올리지 않는다)."""
+    raw = secret("GROUND_TRUTH_25_JSON")
+    if raw:
+        try:
+            return parse_ground_truth(json.loads(raw)), "Secrets"
+        except (ValueError, KeyError) as e:
+            st.sidebar.warning(f"Secrets의 정답 목록을 읽지 못했습니다: {e}")
+    gt = load_ground_truth()
+    return (gt, "로컬 파일") if gt else (None, "")
+
+
+GT, GT_FROM = load_gt()
+GT_SCORED = "25개 대회 정답 목록 (기획서 기준)" if GT else "결과 파일 채점 (예시: 가상 대회 5개 정답표)"
 GT_VIRTUAL = "가상 대회 5개 (보조 확인)"
 
 with tab_eval:
     basis = st.radio("채점 기준", [GT_SCORED, GT_VIRTUAL], horizontal=True, key="eval-basis")
 
     if basis == GT_SCORED:
-        st.markdown("2026-12-09에 고정한 25개 대회 정답 목록(불일치 20건)으로 채점합니다. "
-                    "대회 본문은 저장소에 없으므로, 점검 결과 파일(JSON)을 올리면 대회 × 유형 칸 단위로 채점합니다.")
-        st.caption("목표: 재현율 95% 이상 = 20건 중 19건 이상 검출. 정밀도 90% 이상 = 19건을 맞혔다면 오탐 2건 이하(19/21=90.5%, 19/22=86.4%). "
-                   f"제외 칸: {', '.join(f'{c} {sorted(t)}' for c, t in GT['exclude'].items())} ({GT['exclude_reason']})")
+        if GT:
+            gt = GT
+            n_pos = sum(len(v - gt["exclude"].get(k, set())) for k, v in gt["positives"].items())
+            st.markdown(f"2026-12-09에 고정한 {len(gt['contests'])}개 대회 정답 목록(본문 설명과 설정값 불일치 {n_pos}건)으로 채점합니다. "
+                        f"정답 목록은 {GT_FROM}에서 읽었습니다. "
+                        "대회 본문은 저장소에 없으므로, 점검 결과 파일(JSON)을 올리면 대회 × 유형 칸 단위로 채점합니다.")
+            st.caption("목표: 재현율 95% 이상 = 20건 중 19건 이상 검출. 정밀도 90% 이상 = 19건을 맞혔다면 오탐 2건 이하(19/21=90.5%, 19/22=86.4%). "
+                       + (f"제외 칸 {sum(len(t) for t in gt['exclude'].values())}개 ({gt['exclude_reason']})" if gt["exclude"] else ""))
+        else:
+            gt = from_answer_key(ANSWER_KEY)
+            st.info("25개 대회 정답 목록이 없어 가상 대회 5개 정답표(불일치 11칸)로 같은 채점 화면을 보여 줍니다. "
+                    "실제 목록은 외부 판정이 끝난 뒤 Secrets(GROUND_TRUTH_25_JSON)나 로컬 파일 data/ground_truth_25.json으로 넣습니다.")
+            st.download_button("예시 결과 파일 내려받기 (가상 대회 데모 추출)",
+                               json.dumps({cid: {"extraction": c["demo_extraction"], "settings": c["settings"]}
+                                           for cid, c in CONTESTS.items()}, ensure_ascii=False, indent=2).encode("utf-8"),
+                               file_name="precheck_results_example.json", mime="application/json")
         with st.expander("결과 파일 형식"):
             st.markdown("대회 id를 키로 하는 JSON 객체입니다. 값은 셋 중 하나입니다.\n"
                         "- `[\"A\", \"D\"]`: 띄운 경고 유형 목록\n"
@@ -349,13 +374,13 @@ with tab_eval:
                         "- `{\"extraction\": {...}, \"settings\": {...}}`: AI 추출 결과와 설정값. 프로토타입 규칙으로 경고를 만듭니다. "
                         "설정값이 없으면 그 대회는 채점에서 빠집니다.\n\n"
                         "파일에 없는 대회는 '경고 없음'으로 치지 않고 채점에서 뺍니다.")
-            st.download_button("빈 틀 내려받기 (25개 대회)",
-                               json.dumps(gt_template(GT), ensure_ascii=False, indent=2).encode("utf-8"),
+            st.download_button(f"빈 틀 내려받기 ({len(gt['contests'])}개 대회)",
+                               json.dumps(gt_template(gt), ensure_ascii=False, indent=2).encode("utf-8"),
                                file_name="precheck_results_template.json", mime="application/json")
         up = st.file_uploader("점검 결과 파일 (JSON)", type=["json"], key="gt-upload")
         if up is not None:
             try:
-                parsed = parse_results(json.loads(up.getvalue().decode("utf-8-sig")), GT)
+                parsed = parse_results(json.loads(up.getvalue().decode("utf-8-sig")), gt)
             except (ValueError, UnicodeDecodeError) as e:
                 st.error(f"파일을 읽지 못했습니다: {e}")
                 parsed = None
@@ -366,12 +391,12 @@ with tab_eval:
                     st.caption("정답 목록에 없는 대회는 무시했습니다: " + ", ".join(parsed["unknown"]))
                 if parsed["missing"]:
                     st.caption(f"결과가 없어 채점에서 뺀 대회 {len(parsed['missing'])}개: " + ", ".join(parsed["missing"]))
-                g = score_gt(parsed["warned"], GT)
+                g = score_gt(parsed["warned"], gt)
                 fmt = lambda v: "-" if v is None else f"{v:.0%}"
                 m1, m2, m3 = st.columns(3)
                 m1.metric("재현율", fmt(g["recall"]), f"{g['tp']}/{g['positives']}건 (목표 95%)", delta_color="off")
                 m2.metric("정밀도", fmt(g["precision"]), f"{g['tp']}/{g['tp'] + g['fp']}건 (목표 90%)", delta_color="off")
-                m3.metric("채점한 대회", f"{g['scored_contests']}/{len(GT['contests'])}")
+                m3.metric("채점한 대회", f"{g['scored_contests']}/{len(gt['contests'])}")
                 st.markdown(f"재현율 목표 {'달성' if g['recall_target_met'] else '미달'}, "
                             f"정밀도 목표 {'달성' if g['precision_target_met'] else '미달'}")
                 st.caption("오탐 줄에는 원인(정의 문제, 단계 연결 실패, 기타)을 골라 두고 표를 내려받으세요.")
@@ -380,7 +405,7 @@ with tab_eval:
                 else:
                     edited = st.data_editor(
                         g["rows"], hide_index=True, width="stretch", key="gt-rows",
-                        disabled=["대회", "유형", "판정"],
+                        disabled=["대회", "유형", "정답", "점검 결과", "판정"],
                         column_config={"오탐 원인": st.column_config.SelectboxColumn(
                             "오탐 원인", options=["", "정의 문제", "단계 연결 실패", "기타"])},
                     )

@@ -1,7 +1,14 @@
 """ground_truth.py — 25개 대회 정답 목록(불일치 20건)으로 점검 결과를 채점한다.
 
 정답 목록은 2026-12-09 본문·화면 대조로 정해, 프로토타입을 돌리기 전에 고정했다.
+외부 판정자의 블라인드 판정(~2026-12-20)이 끝날 때까지 저장소에 올리지 않는다(.gitignore).
+앱은 아래 순서로 찾는다. 없으면 가상 대회 5개 정답표로 같은 화면을 예시로 보여 준다.
+    1) Streamlit Secrets의 GROUND_TRUTH_25_JSON (JSON 문자열)
+    2) 환경 변수 PRECHECK_GROUND_TRUTH가 가리키는 파일
+    3) data/ground_truth_25.json (로컬에만 둔다)
+
 대회 본문·설정 원자료는 저장소에 없다. 그래서 채점은 '대회별로 띄운 경고 유형'만 있으면 된다.
+화면 문구는 중립적으로 쓴다: "본문 설명과 설정값 불일치(유형 A~D)".
 
 올릴 결과 파일(JSON) 형식. 대회 id를 키로 하고, 값은 아래 셋 중 하나.
     ["A", "D"]                                   띄운 경고 유형 목록
@@ -11,6 +18,7 @@
 """
 
 import json
+import os
 from pathlib import Path
 
 from .check import cells, check
@@ -19,8 +27,7 @@ TYPES = "ABCD"
 PATH = Path(__file__).resolve().parent.parent / "data" / "ground_truth_25.json"
 
 
-def load_ground_truth(path=PATH) -> dict:
-    d = json.loads(Path(path).read_text(encoding="utf-8"))
+def parse_ground_truth(d: dict) -> dict:
     excl = {k: set(v) for k, v in d.get("exclude", {}).items() if not k.startswith("_")}
     return {
         "contests": list(d["contests"]),
@@ -29,6 +36,28 @@ def load_ground_truth(path=PATH) -> dict:
         "exclude_reason": d.get("exclude", {}).get("_이유", ""),
         "types": d.get("_유형", {}),
     }
+
+
+def load_ground_truth(path=None):
+    """정답 목록을 읽는다. 파일이 없으면 None."""
+    p = Path(path or os.environ.get("PRECHECK_GROUND_TRUTH") or PATH)
+    if not p.exists():
+        return None
+    return parse_ground_truth(json.loads(p.read_text(encoding="utf-8")))
+
+
+def from_answer_key(answer_key: dict) -> dict:
+    """가상 대회 정답표({(대회, 유형): {...}})를 같은 모양으로 바꾼다. 25개 대회 목록이 없을 때 예시용."""
+    contests = sorted({cid for cid, _ in answer_key})
+    pos = {}
+    for (cid, t), a in answer_key.items():
+        if a["mismatch"]:
+            pos.setdefault(cid, set()).add(t)
+    return {"contests": contests, "positives": pos, "exclude": {}, "exclude_reason": "", "types": {}}
+
+
+def label(t: str, truth: bool) -> str:
+    return f"본문 설명과 설정값 불일치(유형 {t})" if truth else "불일치 없음"
 
 
 def template(gt: dict) -> dict:
@@ -94,7 +123,8 @@ def score(warned: dict, gt: dict) -> dict:
                 verdict = "놓침"
             else:
                 continue  # 경고도 정답도 없는 칸은 표에 넣지 않는다
-            rows.append({"대회": cid, "유형": t, "판정": verdict, "오탐 원인": ""})
+            rows.append({"대회": cid, "유형": t, "정답": label(t, truth),
+                         "점검 결과": "경고" if flagged else "경고 없음", "판정": verdict, "오탐 원인": ""})
     total_pos = sum(len(gt["positives"].get(c, set()) - gt["exclude"].get(c, set())) for c in warned)
     precision = tp / (tp + fp) if tp + fp else None
     recall = tp / total_pos if total_pos else None
