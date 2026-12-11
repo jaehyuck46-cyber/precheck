@@ -14,7 +14,7 @@
 | `app.py` | 제목·현재 시각·키 확인 여부 표시. `GEMINI_API_KEY` 값은 출력하지 않는다 |
 | `requirements.txt` | Streamlit Cloud가 설치할 패키지 (앱용만. Playwright는 넣지 않는다) |
 | `scripts/keepalive.py` | Playwright로 `APP_URL`을 열어 깨어 있음 / 깨웠음 / 잠들어 있었음(깨우지 않음) / 실패를 기록 |
-| `.github/workflows/keepalive.yml` | 2시간마다 + 수동 실행. 예약 실행은 저장소 변수 `KEEPALIVE_ENABLED`가 `true`일 때만 |
+| `.github/workflows/keepalive.yml` | 1시간마다 + 수동 실행. 예약 실행은 저장소 변수 `KEEPALIVE_ENABLED`가 `true`일 때만 |
 
 ## 로컬 실행
 
@@ -59,7 +59,7 @@ streamlit run app.py
    - 주의: wake를 꺼도 페이지를 여는 것 자체가 트래픽으로 세어지는지는 확인 필요. 그래서 간격을 너무 촘촘히 하지 않는다.
 4. 처음 "잠들어 있었음(깨우지 않음)"이 나온 실행의 시각 − 마지막 접속 시각 = 잠드는 시간(상한).
 5. 결과가 "실패"면 실행 결과의 `keepalive-screenshot` 아티팩트를 열어 실제 잠든 화면의 버튼 문구와 구조(iframe 여부)를 확인하고 위 표를 채운다.
-6. 측정이 끝나면 `KEEPALIVE_ENABLED`를 `true`로 바꿔 2시간마다 깨우게 한다.
+6. 측정이 끝나면 `KEEPALIVE_ENABLED`를 `true`로 바꿔 1시간마다 깨우게 한다.
 
 ## 기록
 
