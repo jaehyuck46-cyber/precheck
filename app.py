@@ -22,6 +22,7 @@ import streamlit as st
 from precheck_core.check import TYPE_NAMES, check
 from precheck_core.data import load_answer_key, load_contests
 from precheck_core.evaluate import compare
+from precheck_core.ground_truth import load_ground_truth, parse_results, score as score_gt, template as gt_template
 from precheck_core.extract import ExtractionError, context, extract_with_gemini, missing_evidence
 from precheck_core.notice import draft
 from precheck_core.widget import preview_rows
@@ -318,49 +319,117 @@ with tab_check:
                                file_name="precheck_check_times.csv", mime="text/csv")
 
 # ---------------------------------------------------------------- 탭 2: 정답표 비교
-with tab_eval:
-    st.markdown("가상 대회 5개를 모두 점검해 정답표와 대회 × 유형 20칸 단위로 비교합니다.")
-    if mode == DEMO:
-        st.caption("데모 모드는 정답대로 적은 예시 결과를 쓰므로 100%가 나오는 게 정상입니다. "
-                   "이 결과는 대조 규칙이 맞는지만 보여 줍니다. AI 정확도는 AI 추출 모드로 재세요.")
-    if st.button("5개 대회 점검하고 비교", key="eval-run"):
-        results, extractions, failed = {}, {}, []
-        bar = st.progress(0.0)
-        for i, (cid, c) in enumerate(CONTESTS.items()):
-            if mode == AI:
-                try:
-                    ex = extract_with_gemini(c["body"], c["settings"], API_KEY, MODEL)
-                except ExtractionError as e:
-                    failed.append(f"{cid}: {e}")
-                    bar.progress((i + 1) / len(CONTESTS))
-                    continue
-            else:
-                ex = c["demo_extraction"]
-            extractions[cid] = ex
-            results[cid] = check(ex, c["settings"])
-            bar.progress((i + 1) / len(CONTESTS))
-        st.session_state.eval = {"mode": mode, "results": results, "extractions": extractions, "failed": failed}
+def rows_to_csv(rows) -> bytes:
+    rows = list(rows.to_dict("records")) if hasattr(rows, "to_dict") else list(rows)
+    if not rows:
+        return b""
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=list(rows[0]))
+    writer.writeheader()
+    writer.writerows(rows)
+    return buf.getvalue().encode("utf-8-sig")
 
-    ev = st.session_state.get("eval")
-    if ev:
-        r = compare(ev["results"], ANSWER_KEY)
-        if ev["failed"]:
-            st.warning("자동 추출에 실패한 대회는 비교에서 빠졌습니다: " + " / ".join(ev["failed"]))
-        m1, m2, m3, m4 = st.columns(4)
-        fmt = lambda v: "-" if v is None else f"{v:.0%}"
-        m1.metric("재현율 (정답 불일치 중 잡은 비율)", fmt(r["recall"]), f"{r['tp']}/{r['tp'] + r['fn']}건", delta_color="off")
-        m2.metric("정밀도 (띄운 경고 중 정답 비율)", fmt(r["precision"]), f"{r['tp']}/{r['tp'] + r['fp']}건", delta_color="off")
-        m3.metric("심각도 일치", f"{r['severity_match']}/{r['severity_total']}")
-        m4.metric("함정 칸 오탐", f"{r['trap_fp']}/{r['traps']}")
-        st.caption("이 표는 코드를 고칠 때마다 결과가 정답표와 어긋나지 않는지 보는 보조 확인이다. "
-                   "기획서의 재현율 95%·정밀도 90% 목표는 25개 대회 정답 목록(불일치 20건)으로 잰다. "
-                   "가상 대회 20칸은 작은 표본이라 방향만 보여 준다.")
-        st.caption(f"실행 방식: {ev['mode']}")
-        st.dataframe(r["rows"], width="stretch", hide_index=True)
-        st.download_button("추출 결과 내려받기 (JSON)",
-                           json.dumps(ev["extractions"], ensure_ascii=False, indent=2).encode("utf-8"),
-                           file_name="precheck_extractions.json", mime="application/json",
-                           help="AI 추출 결과를 저장해 두면 나중에 데모 모드의 예시 결과로 바꿔 넣을 수 있습니다.")
+
+GT = load_ground_truth()
+GT_SCORED = "25개 대회 정답 목록 (기획서 기준)"
+GT_VIRTUAL = "가상 대회 5개 (보조 확인)"
+
+with tab_eval:
+    basis = st.radio("채점 기준", [GT_SCORED, GT_VIRTUAL], horizontal=True, key="eval-basis")
+
+    if basis == GT_SCORED:
+        st.markdown("2026-12-09에 고정한 25개 대회 정답 목록(불일치 20건)으로 채점합니다. "
+                    "대회 본문은 저장소에 없으므로, 점검 결과 파일(JSON)을 올리면 대회 × 유형 칸 단위로 채점합니다.")
+        st.caption("목표: 재현율 95% 이상 = 20건 중 19건 이상 검출. 정밀도 90% 이상 = 19건을 맞혔다면 오탐 2건 이하(19/21=90.5%, 19/22=86.4%). "
+                   f"제외 칸: {', '.join(f'{c} {sorted(t)}' for c, t in GT['exclude'].items())} ({GT['exclude_reason']})")
+        with st.expander("결과 파일 형식"):
+            st.markdown("대회 id를 키로 하는 JSON 객체입니다. 값은 셋 중 하나입니다.\n"
+                        "- `[\"A\", \"D\"]`: 띄운 경고 유형 목록\n"
+                        "- `{\"warnings\": [\"A\", \"D\"]}`: 같은 뜻\n"
+                        "- `{\"extraction\": {...}, \"settings\": {...}}`: AI 추출 결과와 설정값. 프로토타입 규칙으로 경고를 만듭니다. "
+                        "설정값이 없으면 그 대회는 채점에서 빠집니다.\n\n"
+                        "파일에 없는 대회는 '경고 없음'으로 치지 않고 채점에서 뺍니다.")
+            st.download_button("빈 틀 내려받기 (25개 대회)",
+                               json.dumps(gt_template(GT), ensure_ascii=False, indent=2).encode("utf-8"),
+                               file_name="precheck_results_template.json", mime="application/json")
+        up = st.file_uploader("점검 결과 파일 (JSON)", type=["json"], key="gt-upload")
+        if up is not None:
+            try:
+                parsed = parse_results(json.loads(up.getvalue().decode("utf-8-sig")), GT)
+            except (ValueError, UnicodeDecodeError) as e:
+                st.error(f"파일을 읽지 못했습니다: {e}")
+                parsed = None
+            if parsed:
+                for e in parsed["errors"]:
+                    st.warning(e)
+                if parsed["unknown"]:
+                    st.caption("정답 목록에 없는 대회는 무시했습니다: " + ", ".join(parsed["unknown"]))
+                if parsed["missing"]:
+                    st.caption(f"결과가 없어 채점에서 뺀 대회 {len(parsed['missing'])}개: " + ", ".join(parsed["missing"]))
+                g = score_gt(parsed["warned"], GT)
+                fmt = lambda v: "-" if v is None else f"{v:.0%}"
+                m1, m2, m3 = st.columns(3)
+                m1.metric("재현율", fmt(g["recall"]), f"{g['tp']}/{g['positives']}건 (목표 95%)", delta_color="off")
+                m2.metric("정밀도", fmt(g["precision"]), f"{g['tp']}/{g['tp'] + g['fp']}건 (목표 90%)", delta_color="off")
+                m3.metric("채점한 대회", f"{g['scored_contests']}/{len(GT['contests'])}")
+                st.markdown(f"재현율 목표 {'달성' if g['recall_target_met'] else '미달'}, "
+                            f"정밀도 목표 {'달성' if g['precision_target_met'] else '미달'}")
+                st.caption("오탐 줄에는 원인(정의 문제, 단계 연결 실패, 기타)을 골라 두고 표를 내려받으세요.")
+                if not g["rows"]:
+                    st.info("경고도 정답도 없는 칸만 있어 표에 보일 줄이 없습니다.")
+                else:
+                    edited = st.data_editor(
+                        g["rows"], hide_index=True, width="stretch", key="gt-rows",
+                        disabled=["대회", "유형", "판정"],
+                        column_config={"오탐 원인": st.column_config.SelectboxColumn(
+                            "오탐 원인", options=["", "정의 문제", "단계 연결 실패", "기타"])},
+                    )
+                    st.download_button("채점표 내려받기 (CSV)", rows_to_csv(edited),
+                                       file_name="precheck_ground_truth_score.csv", mime="text/csv")
+
+    else:
+        st.markdown("가상 대회 5개를 모두 점검해 정답표와 대회 × 유형 20칸 단위로 비교합니다.")
+        if mode == DEMO:
+            st.caption("데모 모드는 정답대로 적은 예시 결과를 쓰므로 100%가 나오는 게 정상입니다. "
+                       "이 결과는 대조 규칙이 맞는지만 보여 줍니다. AI 정확도는 AI 추출 모드로 재세요.")
+        if st.button("5개 대회 점검하고 비교", key="eval-run"):
+            results, extractions, failed = {}, {}, []
+            bar = st.progress(0.0)
+            for i, (cid, c) in enumerate(CONTESTS.items()):
+                if mode == AI:
+                    try:
+                        ex = extract_with_gemini(c["body"], c["settings"], API_KEY, MODEL)
+                    except ExtractionError as e:
+                        failed.append(f"{cid}: {e}")
+                        bar.progress((i + 1) / len(CONTESTS))
+                        continue
+                else:
+                    ex = c["demo_extraction"]
+                extractions[cid] = ex
+                results[cid] = check(ex, c["settings"])
+                bar.progress((i + 1) / len(CONTESTS))
+            st.session_state.eval = {"mode": mode, "results": results, "extractions": extractions, "failed": failed}
+
+        ev = st.session_state.get("eval")
+        if ev:
+            r = compare(ev["results"], ANSWER_KEY)
+            if ev["failed"]:
+                st.warning("자동 추출에 실패한 대회는 비교에서 빠졌습니다: " + " / ".join(ev["failed"]))
+            m1, m2, m3, m4 = st.columns(4)
+            fmt = lambda v: "-" if v is None else f"{v:.0%}"
+            m1.metric("재현율 (정답 불일치 중 잡은 비율)", fmt(r["recall"]), f"{r['tp']}/{r['tp'] + r['fn']}건", delta_color="off")
+            m2.metric("정밀도 (띄운 경고 중 정답 비율)", fmt(r["precision"]), f"{r['tp']}/{r['tp'] + r['fp']}건", delta_color="off")
+            m3.metric("심각도 일치", f"{r['severity_match']}/{r['severity_total']}")
+            m4.metric("함정 칸 오탐", f"{r['trap_fp']}/{r['traps']}")
+            st.caption("이 표는 코드를 고칠 때마다 결과가 정답표와 어긋나지 않는지 보는 보조 확인이다. "
+                       "기획서의 재현율 95%·정밀도 90% 목표는 25개 대회 정답 목록(불일치 20건)으로 잰다. "
+                       "가상 대회 20칸은 작은 표본이라 방향만 보여 준다.")
+            st.caption(f"실행 방식: {ev['mode']}")
+            st.dataframe(r["rows"], width="stretch", hide_index=True)
+            st.download_button("추출 결과 내려받기 (JSON)",
+                               json.dumps(ev["extractions"], ensure_ascii=False, indent=2).encode("utf-8"),
+                               file_name="precheck_extractions.json", mime="application/json",
+                               help="AI 추출 결과를 저장해 두면 나중에 데모 모드의 예시 결과로 바꿔 넣을 수 있습니다.")
 
 # ---------------------------------------------------------------- 탭 3: 가상 대회 보기
 with tab_data:
