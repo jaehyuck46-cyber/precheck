@@ -187,8 +187,8 @@ with tab_check:
                 st.rerun()
 
         total = run["total_seconds"]
-        st.caption(f"점검 시간: 자동 점검 {run['auto_seconds']}초 · 처음부터 끝까지 "
-                   + (f"{total}초 (목표 1분 이내)" if total is not None else "카드를 모두 처리하면 기록됩니다"))
+        st.caption(f"점검 시간: 자동 점검 {run['auto_seconds']}초 (목표 1분 이내) · 처음부터 끝까지 "
+                   + (f"{total}초 (참고값)" if total is not None else "카드를 모두 처리하면 기록됩니다"))
 
         if not cards:
             stages = [s for s in run["extraction"].get("stages", [])]
@@ -308,9 +308,11 @@ with tab_check:
 
     log = st.session_state.get("check_log")
     if log:
-        with st.expander(f"점검 1회 시간 기록 ({len(log)}회, 점검 1회 1분 이내 목표 확인용)"):
-            totals = [r["처음부터 끝까지(초)"] for r in log]
-            st.markdown(f"처음부터 끝까지 중앙값 {statistics.median(totals):.1f}초 · 1분 이내 {sum(t <= 60 for t in totals)}/{len(totals)}회")
+        with st.expander(f"점검 1회 시간 기록 ({len(log)}회, 자동 점검 1분 이내 목표 확인용)"):
+            autos = [r["자동 점검(초)"] for r in log]
+            totals = [r["처음부터 끝까지(초)"] for r in log if r["처음부터 끝까지(초)"] is not None]
+            st.markdown(f"자동 점검 중앙값 {statistics.median(autos):.1f}초 · 1분 이내 {sum(t <= 60 for t in autos)}/{len(autos)}회"
+                        + (f" · 처음부터 끝까지 중앙값 {statistics.median(totals):.1f}초 (참고값)" if totals else ""))
             st.dataframe(log, width="stretch", hide_index=True)
             buf = io.StringIO()
             writer = csv.DictWriter(buf, fieldnames=list(log[0]))
