@@ -14,6 +14,7 @@ import io
 import json
 import statistics
 import time
+import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -110,6 +111,8 @@ def run_check(title: str, body: str, settings: dict, demo_extraction, mode: str)
         "extraction": extraction, "source": source, "warn": warn,
         "cards": cards, "missing": missing_evidence(extraction, body),
         "decisions": {}, "opened": {}, "selected": None, "published": False,
+        # 점검마다 새 id. 카드 위젯 key에 넣어, 새 점검에서 이전 점검의 입력값(공지 초안 등)이 남지 않게 한다.
+        "id": uuid.uuid4().hex[:8],
     }
     if not cards:  # 경고가 없으면 사람이 판정할 것이 없어 자동 점검이 끝나면 점검 1회도 끝난다
         finish_check(result)
@@ -157,6 +160,8 @@ with tab_check:
             st.session_state.run = run_check(c["title"], c["body"], c["settings"], c["demo_extraction"], mode)
 
     run = st.session_state.get("run")
+    if run is not None:
+        run.setdefault("id", uuid.uuid4().hex[:8])  # 이 수정 전에 만든 점검 결과에도 id를 붙인다
     if not run:
         st.info("왼쪽에서 대회를 고르고 '점검 시작'을 누르세요.")
     else:
@@ -210,7 +215,7 @@ with tab_check:
                     done = decisions.get(c.id)
                     mark = f" · {done['action']}" if done else ""
                     label = f"{c.type} {TYPE_NAMES[c.type]} ({c.severity}){mark}"
-                    if st.button(label, key=f"pick-{c.id}", width="stretch",
+                    if st.button(label, key=f"pick-{run['id']}-{c.id}", width="stretch",
                                  type="primary" if run["selected"] == c.id else "secondary"):
                         run["selected"] = c.id
                         st.rerun()
@@ -227,7 +232,7 @@ with tab_check:
                 with c1:
                     st.markdown(f"**① 본문 근거** `{ai_badge(run['source'])}`")
                     st.markdown(f"<mark>{html.escape(card.evidence)}</mark>", unsafe_allow_html=True)
-                    if st.toggle("앞뒤 문장 펼치기", key=f"ctx-{card.id}"):
+                    if st.toggle("앞뒤 문장 펼치기", key=f"ctx-{run['id']}-{card.id}"):
                         for sent, hit in context(run["body"], card.evidence):
                             text = html.escape(sent)
                             st.markdown(f"<mark>{text}</mark>" if hit else text, unsafe_allow_html=True)
@@ -250,7 +255,7 @@ with tab_check:
                 done = decisions.get(card.id)
                 if done:
                     st.success(f"처리됨: {done['action']} ({done['seconds']}초)" + (f" · {done['note']}" if done["note"] else ""))
-                    if st.button("다시 판정", key=f"redo-{card.id}"):
+                    if st.button("다시 판정", key=f"redo-{run['id']}-{card.id}"):
                         decisions.pop(card.id)
                         run["opened"][card.id] = time.time()
                         run["published"] = False
@@ -258,7 +263,7 @@ with tab_check:
                 else:
                     default = 0 if card.fixable else 2
                     action = st.radio("처리 방법", ["수정", "무시", "공지"], index=default, horizontal=True,
-                                      key=f"act-{card.id}")
+                                      key=f"act-{run['id']}-{card.id}")
 
                     def save(action_name: str, note: str = "") -> None:
                         decisions[card.id] = {
@@ -278,14 +283,14 @@ with tab_check:
                         if card.fixable:
                             st.info(card.fix_hint)
                             st.json(card.fix_stage)
-                            if st.button("설정에 반영", key=f"fix-{card.id}", type="primary"):
+                            if st.button("설정에 반영", key=f"fix-{run['id']}-{card.id}", type="primary"):
                                 run["settings"]["stages"].append(card.fix_stage)
                                 save("수정", "설정에 단계 추가")
                         else:
                             st.info(card.fix_hint)
                     elif action == "무시":
-                        reason = st.text_input("무시하는 사유 (필수)", key=f"why-{card.id}")
-                        if st.button("저장", key=f"ign-{card.id}", disabled=not reason.strip()):
+                        reason = st.text_input("무시하는 사유 (필수)", key=f"why-{run['id']}-{card.id}")
+                        if st.button("저장", key=f"ign-{run['id']}-{card.id}", disabled=not reason.strip()):
                             save("무시", reason.strip())
                     else:
                         # 초안은 카드마다 한 번만 만든다(화면이 다시 그려질 때마다 AI를 부르지 않게).
@@ -300,12 +305,12 @@ with tab_check:
                         # 초안 옆에 근거 원문을 나란히 두어 운영진이 대조한 뒤 등록하게 한다.
                         d1, d2 = st.columns([3, 2])
                         with d1:
-                            text = st.text_area("고쳐서 쓰세요", value=draft_text, key=f"notice-{card.id}", height=140)
+                            text = st.text_area("고쳐서 쓰세요", value=draft_text, key=f"notice-{run['id']}-{card.id}", height=140)
                         with d2:
                             st.markdown("근거 원문")
                             st.markdown(f"<mark>{html.escape(card.evidence)}</mark>", unsafe_allow_html=True)
                             st.caption("원문과 대조한 뒤 등록하세요. 등록 전에는 참가자에게 나가지 않습니다.")
-                        if st.button("공지 등록 (시연용)", key=f"post-{card.id}", type="primary"):
+                        if st.button("공지 등록 (시연용)", key=f"post-{run['id']}-{card.id}", type="primary"):
                             save("공지", text)
 
             if decisions:
