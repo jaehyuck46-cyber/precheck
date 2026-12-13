@@ -297,7 +297,14 @@ with tab_check:
                         st.markdown(f"공지 초안 `{draft_source.split(' (')[0]}`")
                         if "(" in draft_source:
                             st.caption(draft_source)
-                        text = st.text_area("고쳐서 쓰세요", value=draft_text, key=f"notice-{card.id}", height=140)
+                        # 초안 옆에 근거 원문을 나란히 두어 운영진이 대조한 뒤 등록하게 한다.
+                        d1, d2 = st.columns([3, 2])
+                        with d1:
+                            text = st.text_area("고쳐서 쓰세요", value=draft_text, key=f"notice-{card.id}", height=140)
+                        with d2:
+                            st.markdown("근거 원문")
+                            st.markdown(f"<mark>{html.escape(card.evidence)}</mark>", unsafe_allow_html=True)
+                            st.caption("원문과 대조한 뒤 등록하세요. 등록 전에는 참가자에게 나가지 않습니다.")
                         if st.button("공지 등록 (시연용)", key=f"post-{card.id}", type="primary"):
                             save("공지", text)
 
