@@ -1,7 +1,7 @@
 """공지 초안: AI 초안 확인과 유형별 틀 대체."""
 
 from precheck_core.check import Card
-from precheck_core.notice import NoticeError, check_notice, draft, make_draft
+from precheck_core.notice import NoticeError, build_prompt, check_notice, draft, make_draft
 
 EV = "1차 점수 = LLM AI 평가 점수 × 50% + 심사위원 평가 점수 × 50%"
 
@@ -71,3 +71,13 @@ def test_all_types_have_templates_and_prompts():
     for t in "ABCD":
         assert t in TEMPLATES and t in PROBLEMS
         assert EV in build_prompt(card(t))
+
+
+def test_prompt_keeps_operator_terms_out():
+    c = card(t="B")
+    c.settings_rows = [("심사위원 가중치", "100%", False), ("상호평가 가중치", "칸 없음", True)]
+    prompt = build_prompt(c)
+    data = prompt.split("단계 이름:", 1)[1]  # 규칙 부분을 뺀 입력값
+    assert "참가자 화면 표시: 심사위원 100%" in data
+    assert "칸 없음" not in data and "가중치" not in data and "설정값" not in data
+    assert "운영진 화면의 용어" in prompt  # 참가자용 글에 운영 용어를 쓰지 말라는 규칙
