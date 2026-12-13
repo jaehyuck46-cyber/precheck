@@ -44,6 +44,15 @@ def test_numbers_from_stage_name_are_allowed():
     assert check_notice(text, card(stage="3차 제출물 평가")) == []
 
 
+def test_numbers_from_settings_are_allowed():
+    c = card()
+    c.settings_rows = [("심사위원 가중치", "100%", False), ("LLM AI 가중치", "칸 없음", True)]
+    text = f'[평가 방식 안내] 대회 화면에는 심사위원 100%로 보이지만 본문은 다릅니다. "{EV}"'
+    assert check_notice(text, c) == []
+    # 설정값에도 없는 숫자는 여전히 막는다
+    assert check_notice(text + " 결과는 7일 뒤 발표합니다.", c)
+
+
 def test_api_failure_falls_back():
     def fail(c):
         raise NoticeError("429 한도 초과")

@@ -34,12 +34,13 @@ PROMPT = """너는 대회 운영진이 참가자에게 올릴 공지 초안을 �
 규칙
 1. 첫 줄은 [대괄호 제목]으로 시작한다.
 2. 본문 근거 문장을 큰따옴표 안에 한 글자도 바꾸지 말고 그대로 넣는다.
-3. 근거 문장에 없는 비율, 날짜, 점수, 일정, 새 규칙을 만들지 않는다. 숫자는 근거 문장에 있는 것만 쓴다.
+3. 근거 문장에 없는 비율, 날짜, 점수, 일정, 새 규칙을 만들지 않는다. 숫자는 근거 문장, 단계 이름, 설정값에 있는 것만 쓴다.
 4. 참가자가 무엇을 기준으로 준비하면 되는지 한 문장으로 알려 준다.
 5. 공지 문장만 답하고 다른 설명은 붙이지 않는다.
 
 단계 이름: {stage}
 문제: {problem}
+설정값: {settings}
 본문 근거 문장: {evidence}
 """
 
@@ -56,7 +57,10 @@ def draft(card) -> str:
 
 
 def build_prompt(card) -> str:
-    return PROMPT.format(stage=card.stage_name, problem=PROBLEMS[card.type], evidence=card.evidence)
+    rows = getattr(card, "settings_rows", None) or []
+    settings = ", ".join(f"{k} {v}" for k, v, _ in rows) or "없음"
+    return PROMPT.format(stage=card.stage_name, problem=PROBLEMS[card.type], settings=settings,
+                         evidence=card.evidence)
 
 
 def check_notice(text: str, card) -> list:
@@ -66,10 +70,13 @@ def check_notice(text: str, card) -> list:
         return ["초안이 비어 있습니다."]
     if card.evidence and card.evidence.strip() not in text:
         problems.append("본문 근거 문장이 그대로 들어 있지 않습니다.")
-    allowed = set(NUMBER.findall(card.evidence or "")) | set(NUMBER.findall(card.stage_name or ""))
+    # 쓸 수 있는 숫자: 근거 문장, 단계 이름, 화면에 보이는 설정값(예: '심사위원 100%')
+    sources = [card.evidence or "", card.stage_name or ""]
+    sources += [str(value) for _, value, _ in (getattr(card, "settings_rows", None) or [])]
+    allowed = set().union(*(NUMBER.findall(s) for s in sources))
     extra = sorted(set(NUMBER.findall(text)) - allowed)
     if extra:
-        problems.append("근거 문장에 없는 숫자가 있습니다: " + ", ".join(extra))
+        problems.append("근거 문장과 설정값에 없는 숫자가 있습니다: " + ", ".join(extra))
     return problems
 
 
