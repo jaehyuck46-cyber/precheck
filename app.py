@@ -25,7 +25,7 @@ from precheck_core.evaluate import compare
 from precheck_core.ground_truth import (from_answer_key, load_ground_truth, parse_ground_truth, parse_results,
                                         score as score_gt, template as gt_template)
 from precheck_core.extract import DEFAULT_MODEL, ExtractionError, context, extract_with_gemini, missing_evidence
-from precheck_core.notice import draft
+from precheck_core.notice import make_draft
 from precheck_core.widget import preview_rows
 
 # keepalive 스크립트가 이 문구가 화면에 보이는지로 "앱이 깨어 있다"를 판단한다.
@@ -288,8 +288,16 @@ with tab_check:
                         if st.button("저장", key=f"ign-{card.id}", disabled=not reason.strip()):
                             save("무시", reason.strip())
                     else:
-                        st.markdown("공지 초안 `자동 초안`")
-                        text = st.text_area("고쳐서 쓰세요", value=draft(card), key=f"notice-{card.id}", height=140)
+                        # 초안은 카드마다 한 번만 만든다(화면이 다시 그려질 때마다 AI를 부르지 않게).
+                        notices = run.setdefault("notices", {})
+                        if card.id not in notices:
+                            with st.spinner("공지 초안을 쓰는 중"):
+                                notices[card.id] = make_draft(card, run["source"] == "AI 추출", API_KEY, MODEL)
+                        draft_text, draft_source = notices[card.id]
+                        st.markdown(f"공지 초안 `{draft_source.split(' (')[0]}`")
+                        if "(" in draft_source:
+                            st.caption(draft_source)
+                        text = st.text_area("고쳐서 쓰세요", value=draft_text, key=f"notice-{card.id}", height=140)
                         if st.button("공지 등록 (시연용)", key=f"post-{card.id}", type="primary"):
                             save("공지", text)
 
