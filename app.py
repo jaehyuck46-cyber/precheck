@@ -28,6 +28,7 @@ from precheck_core.ground_truth import (from_answer_key, load_ground_truth, pars
 from precheck_core.extract import DEFAULT_MODEL, ExtractionError, context, extract_with_gemini, missing_evidence
 from precheck_core.notice import make_draft
 from precheck_core.widget import preview_rows
+from ui_style import CSS, SEVERITY_CLASS, esc, heading, pill, rows, status
 
 # keepalive 스크립트가 이 문구가 화면에 보이는지로 "앱이 깨어 있다"를 판단한다.
 # 바꾸면 scripts/keepalive.py의 APP_TITLE도 같이 바꿔야 한다.
@@ -42,7 +43,8 @@ AI = "AI 추출 (Gemini)"
 CUSTOM = "직접 입력"
 
 st.set_page_config(page_title=APP_TITLE, layout="wide")
-st.title(APP_TITLE)
+st.markdown(CSS, unsafe_allow_html=True)
+st.title(APP_TITLE, anchor=False)
 st.caption("대회를 공개하기 전에 본문·설정·참가자 화면이 서로 맞는지 점검합니다.")
 
 CONTESTS = load_contests()
@@ -62,7 +64,7 @@ MODEL = secret("GEMINI_MODEL").strip() or DEFAULT_MODEL
 
 # ---------------------------------------------------------------- 사이드바
 with st.sidebar:
-    st.subheader("점검 설정")
+    st.markdown(heading("점검 설정"), unsafe_allow_html=True)
     modes = [DEMO, AI] if API_KEY else [DEMO]
     mode = st.radio("실행 방식", modes, help="데모 모드는 API를 부르지 않고 미리 저장한 결과를 씁니다.")
     if not API_KEY:
@@ -72,6 +74,8 @@ with st.sidebar:
     options = list(CONTESTS) + [CUSTOM]
     choice = st.selectbox("점검할 대회", options, key="contest",
                           format_func=lambda k: CONTESTS[k]["title"] if k in CONTESTS else k)
+    start = st.button("점검 시작", type="primary", width="stretch")
+    st.divider()
     st.caption("V1~V5는 정답을 미리 정해 둔 가상 대회입니다.")
     st.caption(f"현재 시각: {datetime.now(KST):%Y-%m-%d %H:%M} (KST)")
 
@@ -141,10 +145,12 @@ tab_check, tab_eval, tab_data = st.tabs(["공개 전 점검", "정답표 비교"
 with tab_check:
     if choice == CUSTOM:
         sample = CONTESTS["V1"]
-        body_in = st.text_area("대회 본문", height=220, placeholder="대회 안내 본문을 붙여 넣으세요.")
-        settings_in = st.text_area("설정값 (JSON)", height=160,
-                                   value=json.dumps(sample["settings"], ensure_ascii=False, indent=2))
-    if st.button("점검 시작", type="primary"):
+        with st.container(border=True, key="panel-input"):
+            st.markdown(heading("직접 입력한 대회"), unsafe_allow_html=True)
+            body_in = st.text_area("대회 본문", height=220, placeholder="대회 안내 본문을 붙여 넣으세요.")
+            settings_in = st.text_area("설정값 (JSON)", height=160,
+                                       value=json.dumps(sample["settings"], ensure_ascii=False, indent=2))
+    if start:
         if choice == CUSTOM:
             try:
                 settings_obj = json.loads(settings_in)
@@ -163,95 +169,117 @@ with tab_check:
     if run is not None:
         run.setdefault("id", uuid.uuid4().hex[:8])  # 이 수정 전에 만든 점검 결과에도 id를 붙인다
     if not run:
-        st.info("왼쪽에서 대회를 고르고 '점검 시작'을 누르세요.")
+        with st.container(border=True, key="panel-empty"):
+            st.markdown(
+                heading("왼쪽에서 대회를 고르고 '점검 시작'을 누르세요.")
+                + '<div class="rs-steps">'
+                  '<div class="rs-step"><b>① 평가 구조 추출</b><span>AI가 대회 본문에서 단계, 평가 방법, 비율을 뽑고 근거 문장을 함께 적습니다.</span></div>'
+                  '<div class="rs-step"><b>② 설정·화면과 대조</b><span>뽑은 구조를 운영 설정값과 참가자 화면 표시와 맞춰 보고, 어긋난 곳을 경고 카드로 만듭니다.</span></div>'
+                  '<div class="rs-step"><b>③ 사람이 판정</b><span>카드마다 수정·무시·공지 중 하나를 고릅니다. 높음 카드를 모두 처리해야 공개할 수 있습니다.</span></div>'
+                  '</div>',
+                unsafe_allow_html=True)
     else:
         cards = run["cards"]
         decisions = run["decisions"]
         high_left = [c for c in cards if c.severity == "높음" and c.id not in decisions]
 
-        st.subheader(run["title"])
+        st.subheader(f"{run['title']} :blue-badge[{run['source']}]", anchor=False)
         if run["warn"]:
             st.warning(run["warn"])
         if run["missing"]:
             st.warning("AI가 적은 근거 문장 중 본문에서 그대로 찾을 수 없는 문장이 있습니다. 직접 확인하세요: "
                        + " / ".join(run["missing"]))
 
-        top_l, top_r = st.columns([4, 1])
-        with top_l:
-            if run["published"]:
-                st.success("공개했습니다. (시연용: 실제로는 아무 곳에도 공개되지 않습니다)")
-            elif high_left:
-                st.error(f"높음 카드 {len(high_left)}건이 남아 공개할 수 없습니다.")
-            elif cards:
-                st.success("높음 카드를 모두 처리했습니다. 공개할 수 있습니다.")
-            else:
-                st.success("불일치가 없어 공개할 수 있습니다.")
-        with top_r:
-            if st.button("공개", disabled=bool(high_left) or run["published"], width="stretch"):
-                run["published"] = True
-                st.rerun()
-
         total = run["total_seconds"]
-        st.caption(f"점검 시간: 자동 점검 {run['auto_seconds']}초 (목표 1분 이내) · 처음부터 끝까지 "
-                   + (f"{total}초 (참고값)" if total is not None else "카드를 모두 처리하면 기록됩니다"))
+        with st.container(border=True, key="panel-status"):
+            top_l, top_r = st.columns([4, 1], vertical_alignment="center")
+            with top_l:
+                if run["published"]:
+                    msg, color = "공개했습니다. (시연용: 실제로는 아무 곳에도 공개되지 않습니다)", "#12B76A"
+                elif high_left:
+                    msg, color = f"높음 카드 {len(high_left)}건이 남아 공개할 수 없습니다.", "#D92D20"
+                elif cards:
+                    msg, color = "높음 카드를 모두 처리했습니다. 공개할 수 있습니다.", "#12B76A"
+                else:
+                    msg, color = "불일치가 없어 공개할 수 있습니다.", "#12B76A"
+                n_high = sum(c.severity == "높음" for c in cards)
+                stats = [("높음 경고", f"{n_high}건"), ("낮음 경고", f"{len(cards) - n_high}건"),
+                         ("처리", f"{len(decisions)}/{len(cards)}"),
+                         ("자동 점검 (목표 1분 이내)", f"{run['auto_seconds']}초"),
+                         ("처음부터 끝까지 (참고값)", f"{total}초" if total is not None else "진행 중")]
+                st.markdown(status(msg, color, stats), unsafe_allow_html=True)
+            with top_r:
+                if st.button("공개", disabled=bool(high_left) or run["published"], width="stretch",
+                             type="primary" if not high_left and not run["published"] else "secondary"):
+                    run["published"] = True
+                    st.rerun()
 
         if not cards:
             stages = [s for s in run["extraction"].get("stages", [])]
-            st.markdown("**점검한 항목** (점검을 안 한 것과 구분하려고 보여 줍니다)")
+            items = []
             for s in stages:
                 kind = "평가 단계" if s.get("scored", True) else "점수를 매기지 않는 선발(평가 아님)"
                 methods = ", ".join(f"{m['method']} {m['weight']}%" if m.get("weight") else m["method"]
                                     for m in s.get("methods", [])) or "-"
-                st.markdown(f"- {s['name']}: {kind} · {methods}")
+                items.append((s["name"], f"{kind} · {methods}", False, False))
             comb = run["extraction"].get("combined") or {}
-            st.markdown(f"- 단계 간 합산 비율: {'있음' if comb.get('exists') else '없음'}")
+            items.append(("단계 간 합산 비율", "있음" if comb.get("exists") else "없음", False, False))
+            with st.container(border=True, key="panel-checked"):
+                st.markdown(heading("점검한 항목")
+                            + '<div class="rs-muted">점검을 안 한 것과 구분하려고 보여 줍니다.</div>'
+                            + rows(items), unsafe_allow_html=True)
         else:
-            left, main = st.columns([1, 3])
+            left, main = st.columns([1, 3], gap="medium")
             with left:
-                n_high = sum(c.severity == "높음" for c in cards)
-                st.markdown(f"**점검 결과** 높음 {n_high} · 낮음 {len(cards) - n_high} · 처리 {len(decisions)}/{len(cards)}")
-                st.progress(len(decisions) / len(cards))
-                for c in cards:
-                    done = decisions.get(c.id)
-                    mark = f" · {done['action']}" if done else ""
-                    label = f"{c.type} {TYPE_NAMES[c.type]} ({c.severity}){mark}"
-                    if st.button(label, key=f"pick-{run['id']}-{c.id}", width="stretch",
-                                 type="primary" if run["selected"] == c.id else "secondary"):
-                        run["selected"] = c.id
-                        st.rerun()
+                with st.container(border=True, key="panel-cards"):
+                    st.markdown(heading("경고 카드"), unsafe_allow_html=True)
+                    st.progress(len(decisions) / len(cards), text=f"처리 {len(decisions)}/{len(cards)}")
+                    for c in cards:
+                        done = decisions.get(c.id)
+                        mark = f" · ✓ {done['action']}" if done else ""
+                        label = f"{c.type}  {TYPE_NAMES[c.type]} · {c.severity}{mark}"
+                        tone = "ok" if done else ("hi" if c.severity == "높음" else "lo")
+                        if st.button(label, key=f"pick-{tone}-{run['id']}-{c.id}", width="stretch",
+                                     type="primary" if run["selected"] == c.id else "secondary"):
+                            run["selected"] = c.id
+                            st.rerun()
             if run["selected"] is None:
                 run["selected"] = cards[0].id
             card = next(c for c in cards if c.id == run["selected"])
             # 판정 시간: 카드를 처음 연 순간부터 저장할 때까지 (판정 시간 목표 측정용)
             run["opened"].setdefault(card.id, time.time())
 
-            with main:
-                st.markdown(f"#### {card.type} {TYPE_NAMES[card.type]} · {card.stage_name} · 심각도 {card.severity}")
-                st.caption(f"심각도 근거: {card.reason}")
-                c1, c2, c3 = st.columns(3)
-                with c1:
-                    st.markdown(f"**① 본문 근거** `{ai_badge(run['source'])}`")
-                    st.markdown(f"<mark>{html.escape(card.evidence)}</mark>", unsafe_allow_html=True)
+            with main, st.container(border=True, key="panel-detail"):
+                st.markdown(
+                    '<div class="rs-card-head">'
+                    f'<span class="rs-letter">{esc(card.type)}</span>'
+                    f'<span class="rs-card-title">{esc(TYPE_NAMES[card.type])}</span>'
+                    + pill(f"심각도 {card.severity}", SEVERITY_CLASS.get(card.severity, "rs-low"))
+                    + f'<span class="rs-tag">{esc(card.stage_name)}</span></div>'
+                    f'<div class="rs-muted" style="margin-top:.5rem">심각도 근거: {esc(card.reason)}</div>',
+                    unsafe_allow_html=True)
+                c1, c2, c3 = st.columns(3, gap="small")
+                with c1, st.container(border=True, key="box-evidence"):
+                    st.markdown(heading("① 본문 근거", ai_badge(run["source"]))
+                                + f"<mark>{esc(card.evidence)}</mark>", unsafe_allow_html=True)
                     if st.toggle("앞뒤 문장 펼치기", key=f"ctx-{run['id']}-{card.id}"):
                         for sent, hit in context(run["body"], card.evidence):
                             text = html.escape(sent)
                             st.markdown(f"<mark>{text}</mark>" if hit else text, unsafe_allow_html=True)
-                with c2:
-                    st.markdown("**② 설정값**")
-                    for item, value, missing in card.settings_rows:
-                        shown = f":red[**{value}**]" if missing else value
-                        st.markdown(f"- {item}: {shown}")
-                with c3:
-                    st.markdown("**③ 참가자 화면 미리보기**")
-                    for name, text in preview_rows(run["settings"]):
-                        line = f"{name}: {text}"
-                        st.markdown(f"**{line}**" if name == card.stage_name else line)
+                with c2, st.container(border=True, key="box-settings"):
+                    st.markdown(heading("② 설정값")
+                                + rows((item, value, False, missing) for item, value, missing in card.settings_rows),
+                                unsafe_allow_html=True)
+                with c3, st.container(border=True, key="box-preview"):
+                    st.markdown(heading("③ 참가자 화면 미리보기")
+                                + rows((name, text, name == card.stage_name, False)
+                                       for name, text in preview_rows(run["settings"])),
+                                unsafe_allow_html=True)
                     if card.type == "C":
                         st.caption("최종 합산 비율은 화면에 표시되지 않습니다.")
                     if card.type == "D" and card.id not in decisions:
                         st.caption(f"'{card.stage_name}' 단계가 화면에 없습니다.")
 
-                st.divider()
                 done = decisions.get(card.id)
                 if done:
                     st.success(f"처리됨: {done['action']} ({done['seconds']}초)" + (f" · {done['note']}" if done["note"] else ""))
@@ -299,16 +327,16 @@ with tab_check:
                             with st.spinner("공지 초안을 쓰는 중"):
                                 notices[card.id] = make_draft(card, run["source"] == "AI 추출", API_KEY, MODEL)
                         draft_text, draft_source = notices[card.id]
-                        st.markdown(f"공지 초안 `{draft_source.split(' (')[0]}`")
+                        st.markdown(f"**공지 초안** :blue-badge[{draft_source.split(' (')[0]}]")
                         if "(" in draft_source:
                             st.caption(draft_source)
                         # 초안 옆에 근거 원문을 나란히 두어 운영진이 대조한 뒤 등록하게 한다.
-                        d1, d2 = st.columns([3, 2])
+                        d1, d2 = st.columns([3, 2], gap="small")
                         with d1:
-                            text = st.text_area("고쳐서 쓰세요", value=draft_text, key=f"notice-{run['id']}-{card.id}", height=140)
-                        with d2:
-                            st.markdown("근거 원문")
-                            st.markdown(f"<mark>{html.escape(card.evidence)}</mark>", unsafe_allow_html=True)
+                            text = st.text_area("고쳐서 쓰세요", value=draft_text, key=f"notice-{run['id']}-{card.id}", height=160)
+                        with d2, st.container(border=True, key="box-source"):
+                            st.markdown(heading("근거 원문") + f"<mark>{esc(card.evidence)}</mark>",
+                                        unsafe_allow_html=True)
                             st.caption("원문과 대조한 뒤 등록하세요. 등록 전에는 참가자에게 나가지 않습니다.")
                         if st.button("공지 등록 (시연용)", key=f"post-{run['id']}-{card.id}", type="primary"):
                             save("공지", text)
@@ -317,12 +345,12 @@ with tab_check:
                 with st.expander("판정 기록 (판정 시간 측정용)"):
                     secs = [d["seconds"] for d in decisions.values()]
                     st.markdown(f"판정 {len(secs)}건 · 중앙값 {statistics.median(secs):.1f}초 (목표 30초 이내)")
-                    rows = [{"대회": run["title"], **d} for d in decisions.values()]
-                    st.dataframe(rows, width="stretch", hide_index=True)
+                    rows_ = [{"대회": run["title"], **d} for d in decisions.values()]
+                    st.dataframe(rows_, width="stretch", hide_index=True)
                     buf = io.StringIO()
-                    writer = csv.DictWriter(buf, fieldnames=list(rows[0]))
+                    writer = csv.DictWriter(buf, fieldnames=list(rows_[0]))
                     writer.writeheader()
-                    writer.writerows(rows)
+                    writer.writerows(rows_)
                     st.download_button("기록 내려받기 (CSV)", buf.getvalue().encode("utf-8-sig"),
                                        file_name="precheck_decisions.csv", mime="text/csv")
 
@@ -483,16 +511,18 @@ with tab_data:
     pick = st.selectbox("대회", list(CONTESTS), format_func=lambda k: f"{k} {CONTESTS[k]['title']}", key="view")
     c = CONTESTS[pick]
     st.caption(c["note"])
-    a, b = st.columns([3, 2])
-    with a:
-        st.markdown("**대회 본문**")
+    a, b = st.columns([3, 2], gap="medium")
+    with a, st.container(border=True, key="panel-body"):
+        st.markdown(heading("대회 본문"), unsafe_allow_html=True)
         st.text(c["body"])
     with b:
-        st.markdown("**설정값**")
-        st.json(c["settings"])
-        st.markdown("**참가자 화면 미리보기**")
-        for name, text in preview_rows(c["settings"]):
-            st.markdown(f"- {name}: {text}")
+        with st.container(border=True, key="panel-view-preview"):
+            st.markdown(heading("참가자 화면 미리보기")
+                        + rows((name, text, False, False) for name, text in preview_rows(c["settings"])),
+                        unsafe_allow_html=True)
+        with st.container(border=True, key="panel-view-settings"):
+            st.markdown(heading("설정값"), unsafe_allow_html=True)
+            st.json(c["settings"], expanded=1)
     if st.toggle("정답 보기 (판정자에게는 보여 주지 마세요)", key="show-answer"):
         st.dataframe([{"유형": f"{t} {TYPE_NAMES[t]}", "불일치": "있음" if ANSWER_KEY[(pick, t)]["mismatch"] else "없음",
                        "심각도": ANSWER_KEY[(pick, t)]["severity"], "근거·이유": ANSWER_KEY[(pick, t)]["reason"]}
